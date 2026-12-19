@@ -39,6 +39,34 @@ function extractCookiePair(setCookie: string | null): string {
   return setCookie.split(';')[0] ?? '';
 }
 
+function extractChallengeFromHtml(html: string): string {
+  const match = html.match(/var c = "([^"]+)";/);
+  return match?.[1] ?? '';
+}
+
+async function redeemInvite(
+  baseUrl: string,
+  token: string,
+  headers: Record<string, string> = {}
+): Promise<{ getRes: Response; postRes: Response; challenge: string }> {
+  const url = `${baseUrl}/join/${encodeURIComponent(token)}`;
+  const getRes = await fetch(url, { redirect: 'manual', headers });
+  if (getRes.status !== 200) {
+    return { getRes, postRes: getRes, challenge: '' };
+  }
+  const html = await getRes.text();
+  const challenge = extractChallengeFromHtml(html);
+  const postRes = await fetch(url, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      ...headers,
+      'X-Invite-Challenge': challenge,
+    },
+  });
+  return { getRes, postRes, challenge };
+}
+
 describe('InviteGate (invite-link gatekeeper)', () => {
   const servers: TestServer[] = [];
 
@@ -75,19 +103,67 @@ describe('InviteGate (invite-link gatekeeper)', () => {
     }
   });
 
-  it('redeems valid /join/:token, sets HttpOnly cookie, omits Secure on plain HTTP, and adds Secure behind HTTPS proxy', async () => {
+  it('does not consume activation slots on passive GET (link previews) or browser prefetch/preview requests', async () => {
+    const gate = new InviteGate({ enabled: true, secret: 'preview-safe-secret', maxActivations: 1 });
+    const srv = await startGateTestServer(gate);
+    servers.push(srv);
+
+    // Simulate chat app link preview bots / URL scanners making repeated GET requests without executing JS
+    for (let i = 0; i < 10; i++) {
+      const preview = await fetch(`${srv.baseUrl}/join/preview-safe-secret`, {
+        redirect: 'manual',
+        headers: { 'User-Agent': 'MicroMessenger-LinkPreview/1.0' },
+      });
+      expect(preview.status).toBe(200);
+      expect(preview.headers.get('set-cookie')).toBeNull();
+      expect(preview.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+      expect(preview.headers.get('cache-control')).toBe('no-store');
+      const html = await preview.text();
+      expect(html.toLowerCase()).not.toContain('mahjong');
+      expect(html).not.toContain('麻将');
+      expect(extractChallengeFromHtml(html)).toBeTruthy();
+    }
+    expect(gate.getActivationsUsed()).toBe(0);
+
+    // Simulate browser address-bar prefetch / prerender / Safari preview headers
+    for (const prefetchHeaders of [
+      { 'Sec-Purpose': 'prefetch' },
+      { 'Sec-Purpose': 'prefetch;prerender' },
+      { Purpose: 'prefetch' },
+      { 'X-Purpose': 'preview' },
+      { 'X-Moz': 'prefetch' },
+    ] as Record<string, string>[]) {
+      const pf = await fetch(`${srv.baseUrl}/join/preview-safe-secret`, {
+        redirect: 'manual',
+        headers: prefetchHeaders,
+      });
+      expect(pf.status).toBe(204);
+      expect(pf.headers.get('set-cookie')).toBeNull();
+    }
+    expect(gate.getActivationsUsed()).toBe(0);
+
+    // Real browser completing the two-step activation still succeeds cleanly (1/1)
+    const { postRes } = await redeemInvite(srv.baseUrl, 'preview-safe-secret');
+    expect(postRes.status).toBe(204);
+    expect(postRes.headers.get('set-cookie')).toContain(`${INVITE_COOKIE_NAME}=`);
+    expect(gate.getActivationsUsed()).toBe(1);
+  });
+
+  it('redeems valid /join/:token via two-step JS POST and noscript form fallback, handling HTTP vs HTTPS Secure cookie', async () => {
     const gate = new InviteGate({ enabled: true, secret: 'play-mahjong-2026' });
     const srv = await startGateTestServer(gate);
     servers.push(srv);
 
-    // Plain HTTP request (e.g., direct public IP without domain)
-    const joinHttp = await fetch(`${srv.baseUrl}/join/play-mahjong-2026`, { redirect: 'manual' });
-    expect(joinHttp.status).toBe(302);
-    expect(joinHttp.headers.get('location')).toBe('/');
-    expect(joinHttp.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(joinHttp.headers.get('cache-control')).toBe('no-store');
+    // Plain HTTP request (e.g., direct public IP without domain) via JS fetch POST
+    const { getRes, postRes } = await redeemInvite(srv.baseUrl, 'play-mahjong-2026');
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(getRes.headers.get('cache-control')).toBe('no-store');
+    expect(postRes.status).toBe(204);
+    expect(postRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(postRes.headers.get('cache-control')).toBe('no-store');
 
-    const httpSetCookie = joinHttp.headers.get('set-cookie');
+    const httpSetCookie = postRes.headers.get('set-cookie');
     expect(httpSetCookie).toContain(`${INVITE_COOKIE_NAME}=`);
     expect(httpSetCookie).toContain('HttpOnly');
     expect(httpSetCookie).toContain('SameSite=Lax');
@@ -103,13 +179,78 @@ describe('InviteGate (invite-link gatekeeper)', () => {
     expect(healthRes.status).toBe(200);
     expect(await healthRes.json()).toEqual({ ok: true });
 
-    // HTTPS proxy request (e.g., Cloudflare Quick Tunnel)
-    const joinHttps = await fetch(`${srv.baseUrl}/join/play-mahjong-2026`, {
+    // HTTPS proxy request (e.g., Cloudflare Quick Tunnel) via <noscript> form POST fallback
+    const getHttps = await fetch(`${srv.baseUrl}/join/play-mahjong-2026`, {
       redirect: 'manual',
       headers: { 'X-Forwarded-Proto': 'https' },
     });
-    expect(joinHttps.status).toBe(302);
-    expect(joinHttps.headers.get('set-cookie')).toContain('Secure');
+    expect(getHttps.status).toBe(200);
+    const challenge = extractChallengeFromHtml(await getHttps.text());
+    const formPostHttps = await fetch(
+      `${srv.baseUrl}/join/play-mahjong-2026?c=${encodeURIComponent(challenge)}`,
+      {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Proto': 'https' },
+      }
+    );
+    expect(formPostHttps.status).toBe(303);
+    expect(formPostHttps.headers.get('location')).toBe('/');
+    expect(formPostHttps.headers.get('set-cookie')).toContain('Secure');
+  });
+
+  it('rejects missing, invalid, expired, or replayed activation challenges on POST /join/:token', async () => {
+    let now = 1_700_000_000_000;
+    const gate = new InviteGate({
+      enabled: true,
+      secret: 'challenge-secret',
+      maxActivations: 3,
+      now: () => now,
+    });
+    const srv = await startGateTestServer(gate);
+    servers.push(srv);
+
+    // Direct POST without challenge is rejected
+    const noChallenge = await fetch(`${srv.baseUrl}/join/challenge-secret`, {
+      method: 'POST',
+      redirect: 'manual',
+    });
+    expect(noChallenge.status).toBe(404);
+    expect(gate.getActivationsUsed()).toBe(0);
+
+    // Direct POST with forged challenge is rejected
+    const badChallenge = await fetch(`${srv.baseUrl}/join/challenge-secret`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'X-Invite-Challenge': `${now}.fake.invalid` },
+    });
+    expect(badChallenge.status).toBe(404);
+    expect(gate.getActivationsUsed()).toBe(0);
+
+    // Valid challenge works once, then replay is rejected (prevents concurrent double-counting)
+    const { postRes, challenge } = await redeemInvite(srv.baseUrl, 'challenge-secret');
+    expect(postRes.status).toBe(204);
+    expect(gate.getActivationsUsed()).toBe(1);
+
+    const replay = await fetch(`${srv.baseUrl}/join/challenge-secret`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'X-Invite-Challenge': challenge },
+    });
+    expect(replay.status).toBe(404);
+    expect(gate.getActivationsUsed()).toBe(1);
+
+    // Challenge expires after 5 minutes
+    const getLater = await fetch(`${srv.baseUrl}/join/challenge-secret`, { redirect: 'manual' });
+    const staleChallenge = extractChallengeFromHtml(await getLater.text());
+    now += 6 * 60 * 1000;
+    const expiredPost = await fetch(`${srv.baseUrl}/join/challenge-secret`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'X-Invite-Challenge': staleChallenge },
+    });
+    expect(expiredPost.status).toBe(404);
+    expect(gate.getActivationsUsed()).toBe(1);
   });
 
   it('rejects tampered or expired session cookies', () => {
@@ -149,8 +290,8 @@ describe('InviteGate (invite-link gatekeeper)', () => {
     const srv = await startGateTestServer(gate);
     servers.push(srv);
 
-    const okJoin = await fetch(`${srv.baseUrl}/join/ttl-secret`, { redirect: 'manual' });
-    expect(okJoin.status).toBe(302);
+    const { postRes: okJoin } = await redeemInvite(srv.baseUrl, 'ttl-secret');
+    expect(okJoin.status).toBe(204);
     const cookiePair = extractCookiePair(okJoin.headers.get('set-cookie'));
 
     // Advance 31 minutes: invite link expires
@@ -164,40 +305,47 @@ describe('InviteGate (invite-link gatekeeper)', () => {
   });
 
   it('enforces maxActivations cap without double-counting an already-authenticated device', async () => {
-    let activationCallbacks = 0;
+    const activationEvents: Array<{ ip: string; userAgent: string; activationsUsed: number; maxActivations: number }> = [];
     const gate = new InviteGate({
       enabled: true,
       secret: 'cap-secret',
       maxActivations: 2,
-      onActivation: () => {
-        activationCallbacks += 1;
+      onActivation: (event) => {
+        activationEvents.push(event);
       },
     });
     const srv = await startGateTestServer(gate);
     servers.push(srv);
 
     // Device 1 activates
-    const d1 = await fetch(`${srv.baseUrl}/join/cap-secret`, { redirect: 'manual' });
-    expect(d1.status).toBe(302);
+    const { postRes: d1 } = await redeemInvite(srv.baseUrl, 'cap-secret', {
+      'User-Agent': 'TestBrowser/1.0',
+    });
+    expect(d1.status).toBe(204);
     const d1Cookie = extractCookiePair(d1.headers.get('set-cookie'));
     expect(gate.getActivationsUsed()).toBe(1);
-    expect(activationCallbacks).toBe(1);
+    expect(activationEvents).toHaveLength(1);
+    expect(activationEvents[0]?.userAgent).toBe('TestBrowser/1.0');
+    expect(activationEvents[0]?.activationsUsed).toBe(1);
+    expect(activationEvents[0]?.maxActivations).toBe(2);
 
-    // Device 1 clicks invite link again with existing cookie -> does NOT consume a second slot
+    // Device 1 clicks invite link again with existing cookie -> immediately redirects 302 and does NOT consume a second slot
     const d1Again = await fetch(`${srv.baseUrl}/join/cap-secret`, {
       redirect: 'manual',
       headers: { Cookie: d1Cookie },
     });
     expect(d1Again.status).toBe(302);
+    expect(d1Again.headers.get('location')).toBe('/');
     expect(gate.getActivationsUsed()).toBe(1);
-    expect(activationCallbacks).toBe(1);
+    expect(activationEvents).toHaveLength(1);
 
     // Device 2 activates -> cap reached (2/2)
-    const d2 = await fetch(`${srv.baseUrl}/join/cap-secret`, { redirect: 'manual' });
-    expect(d2.status).toBe(302);
+    const { postRes: d2 } = await redeemInvite(srv.baseUrl, 'cap-secret');
+    expect(d2.status).toBe(204);
     expect(gate.getActivationsUsed()).toBe(2);
+    expect(activationEvents).toHaveLength(2);
 
-    // Device 3 rejected with silent 404
+    // Device 3 rejected with silent 404 on GET
     const d3 = await fetch(`${srv.baseUrl}/join/cap-secret`, { redirect: 'manual' });
     expect(d3.status).toBe(404);
     expect(gate.getActivationsUsed()).toBe(2);
@@ -208,8 +356,8 @@ describe('InviteGate (invite-link gatekeeper)', () => {
     const srv = await startGateTestServer(gate);
     servers.push(srv);
 
-    const joinOld = await fetch(`${srv.baseUrl}/join/old-secret`, { redirect: 'manual' });
-    expect(joinOld.status).toBe(302);
+    const { postRes: joinOld } = await redeemInvite(srv.baseUrl, 'old-secret');
+    expect(joinOld.status).toBe(204);
     const oldSessionCookie = extractCookiePair(joinOld.headers.get('set-cookie'));
     expect(gate.getActivationsUsed()).toBe(1);
 
@@ -228,10 +376,9 @@ describe('InviteGate (invite-link gatekeeper)', () => {
     expect(homeWithOldCookie.status).toBe(200);
 
     // New invite link works
-    const joinNew = await fetch(`${srv.baseUrl}/join/${encodeURIComponent(newSecret)}`, {
-      redirect: 'manual',
-    });
-    expect(joinNew.status).toBe(302);
+    const { postRes: joinNew } = await redeemInvite(srv.baseUrl, newSecret);
+    expect(joinNew.status).toBe(204);
+    expect(gate.getActivationsUsed()).toBe(1);
   });
 
   it('rate-limits repeated invalid /join/:token guesses per IP', async () => {
@@ -257,19 +404,17 @@ describe('InviteGate (invite-link gatekeeper)', () => {
     expect(blocked.status).toBe(404);
 
     // Another IP is unaffected
-    const otherIp = await fetch(`${srv.baseUrl}/join/real-secret`, {
-      redirect: 'manual',
-      headers: { 'X-Forwarded-For': '198.51.100.77' },
+    const { postRes: otherIp } = await redeemInvite(srv.baseUrl, 'real-secret', {
+      'X-Forwarded-For': '198.51.100.77',
     });
-    expect(otherIp.status).toBe(302);
+    expect(otherIp.status).toBe(204);
 
     // After 16 minutes the blocked IP can try again
     now += 16 * 60 * 1000;
-    const unblocked = await fetch(`${srv.baseUrl}/join/real-secret`, {
-      redirect: 'manual',
-      headers: { 'X-Forwarded-For': '203.0.113.50' },
+    const { postRes: unblocked } = await redeemInvite(srv.baseUrl, 'real-secret', {
+      'X-Forwarded-For': '203.0.113.50',
     });
-    expect(unblocked.status).toBe(302);
+    expect(unblocked.status).toBe(204);
   });
 
   it('guards Engine.IO allowRequest and Socket.IO handshake middleware and exposes invitePath only to host', () => {

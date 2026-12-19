@@ -242,7 +242,14 @@ function broadcastState(): void {
   scheduleTimers();
 }
 
-inviteGate.setOnActivation(() => {
+inviteGate.setOnActivation((event) => {
+  const cap =
+    event.maxActivations > 0
+      ? `${event.activationsUsed}/${event.maxActivations}`
+      : `${event.activationsUsed}`;
+  console.log(
+    `[mahjong] 邀请门禁已激活新设备 (${cap}) | IP: ${event.ip} | UA: ${event.userAgent}`
+  );
   broadcastState();
 });
 

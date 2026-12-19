@@ -8,10 +8,19 @@ export const INVITE_COOKIE_NAME = 'mcr_gate';
 
 const DEFAULT_TTL_MINUTES = 720; // 12 hours
 const DEFAULT_SESSION_HOURS = 24;
+const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const CONSUMED_CHALLENGE_MAX_ENTRIES = 2048;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const RATE_LIMIT_MAX_FAILURES = 10;
 const RATE_LIMIT_BLOCK_MS = 15 * 60 * 1000; // 15 minutes
 const RATE_LIMIT_MAX_ENTRIES = 4096;
+
+export interface ActivationEvent {
+  ip: string;
+  userAgent: string;
+  activationsUsed: number;
+  maxActivations: number;
+}
 
 export interface InviteGateOptions {
   enabled: boolean;
@@ -26,7 +35,7 @@ export interface InviteGateOptions {
   /** Injectable clock for deterministic testing */
   now?: () => number;
   /** Optional callback fired when a new device activates the invite link */
-  onActivation?: () => void;
+  onActivation?: (event: ActivationEvent) => void;
 }
 
 interface RateLimitEntry {
@@ -79,6 +88,36 @@ function getClientIp(req: Request): string {
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
+function getClientUserAgent(req: Request): string {
+  const raw = req.headers['user-agent'];
+  const ua = Array.isArray(raw) ? raw[0] : raw;
+  return ua?.trim().slice(0, 160) || 'unknown';
+}
+
+function isPrefetchOrPreviewRequest(req: Request): boolean {
+  const headers = [
+    req.headers['sec-purpose'],
+    req.headers['purpose'],
+    req.headers['x-purpose'],
+    req.headers['x-moz'],
+  ];
+  for (const h of headers) {
+    const val = (Array.isArray(h) ? h.join(',') : h ?? '').toLowerCase();
+    if (val.includes('prefetch') || val.includes('preview')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function escapeHtmlAttr(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function sendSilentNotFound(res: Response): void {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   res.setHeader('Cache-Control', 'no-store');
@@ -97,8 +136,9 @@ export class InviteGate {
   private expiresAt: number | null;
   private activationsUsed = 0;
   private readonly now: () => number;
-  private onActivation?: () => void;
+  private onActivation?: (event: ActivationEvent) => void;
   private readonly rateLimits = new Map<string, RateLimitEntry>();
+  private readonly consumedChallenges = new Map<string, number>();
 
   constructor(options: InviteGateOptions) {
     this.enabled = Boolean(options.enabled);
@@ -137,7 +177,7 @@ export class InviteGate {
     return this.expiresAt;
   }
 
-  public setOnActivation(cb: (() => void) | undefined): void {
+  public setOnActivation(cb: ((event: ActivationEvent) => void) | undefined): void {
     this.onActivation = cb;
   }
 
@@ -154,6 +194,7 @@ export class InviteGate {
     this.createdAt = this.now();
     this.expiresAt = this.ttlMinutes > 0 ? this.createdAt + this.ttlMinutes * 60 * 1000 : null;
     this.activationsUsed = 0;
+    this.consumedChallenges.clear();
     return this.inviteToken;
   }
 
@@ -274,6 +315,113 @@ export class InviteGate {
     return safeEqualString(candidate, this.inviteToken);
   }
 
+  private createActivationChallenge(): string {
+    const issuedAt = this.now();
+    const nonce = generateRandomToken(8);
+    const payload = `${issuedAt}.${nonce}`;
+    const sig = crypto
+      .createHmac('sha256', this.signingKey)
+      .update(`activate:${this.inviteToken}:${payload}`)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  private pruneConsumedChallenges(now: number): void {
+    for (const [key, expiresAt] of this.consumedChallenges.entries()) {
+      if (expiresAt <= now) {
+        this.consumedChallenges.delete(key);
+      }
+    }
+    while (this.consumedChallenges.size >= CONSUMED_CHALLENGE_MAX_ENTRIES) {
+      const oldestKey = this.consumedChallenges.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.consumedChallenges.delete(oldestKey);
+    }
+  }
+
+  private verifyActivationChallenge(challenge: string | undefined): { valid: boolean; sig?: string } {
+    if (!challenge || typeof challenge !== 'string') return { valid: false };
+    const parts = challenge.split('.');
+    if (parts.length !== 3) return { valid: false };
+    const [issuedAtRaw, nonce, sig] = parts;
+    if (!issuedAtRaw || !nonce || !sig) return { valid: false };
+    if (!/^\d+$/.test(issuedAtRaw)) return { valid: false };
+
+    const issuedAt = Number(issuedAtRaw);
+    const now = this.now();
+    if (!Number.isSafeInteger(issuedAt)) return { valid: false };
+    if (now - issuedAt > CHALLENGE_TTL_MS || issuedAt - now > 30_000) {
+      return { valid: false };
+    }
+
+    const payload = `${issuedAtRaw}.${nonce}`;
+    const expectedSig = crypto
+      .createHmac('sha256', this.signingKey)
+      .update(`activate:${this.inviteToken}:${payload}`)
+      .digest('base64url');
+    if (!safeEqualString(sig, expectedSig)) {
+      return { valid: false };
+    }
+
+    const consumedUntil = this.consumedChallenges.get(sig);
+    if (consumedUntil !== undefined && consumedUntil > now) {
+      return { valid: false };
+    }
+
+    return { valid: true, sig };
+  }
+
+  private markChallengeConsumed(sig: string): void {
+    const now = this.now();
+    this.pruneConsumedChallenges(now);
+    this.consumedChallenges.set(sig, now + CHALLENGE_TTL_MS);
+  }
+
+  private renderActivationPage(challenge: string): string {
+    const formAction = escapeHtmlAttr(`${this.getInvitePath()}?c=${encodeURIComponent(challenge)}`);
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title></title>
+</head>
+<body style="margin:0;background:#071124;color:#d6e4fb;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh">
+<noscript>
+<form method="POST" action="${formAction}">
+<button type="submit" style="padding:10px 20px;border-radius:8px;border:1px solid #d4a955;background:#12264d;color:#fae09e;font-size:14px;cursor:pointer">Continue</button>
+</form>
+</noscript>
+<script>
+(function(){
+  var c = ${JSON.stringify(challenge)};
+  function go(){
+    fetch(window.location.pathname, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-Invite-Challenge': c }
+    }).then(function(r){
+      if (r.ok) {
+        window.location.replace('/');
+      } else {
+        document.body.textContent = '';
+      }
+    }).catch(function(){});
+  }
+  if (document.prerendering) {
+    document.addEventListener('prerenderingchange', go, { once: true });
+  } else {
+    go();
+  }
+})();
+</script>
+</body>
+</html>`;
+  }
+
   public createHttpMiddleware() {
     return (req: Request, res: Response, next: NextFunction): void => {
       if (!this.enabled) {
@@ -283,8 +431,9 @@ export class InviteGate {
 
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
 
-      // Handle invite redemption: GET /join/:token (exact single path segment)
-      if (req.method === 'GET' && req.path.startsWith('/join/')) {
+      // Handle invite redemption: two-step GET -> POST /join/:token (exact single path segment)
+      // Passive GET requests (chat link previews, URL scanners, browser prefetches) never consume activation slots.
+      if ((req.method === 'GET' || req.method === 'POST') && req.path.startsWith('/join/')) {
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Referrer-Policy', 'no-referrer');
 
@@ -316,20 +465,80 @@ export class InviteGate {
           return;
         }
 
-        // If this device already holds a valid session cookie, don't consume another activation slot
+        // If this device already holds a valid session cookie, redirect without consuming another activation slot
         const alreadyAuthed = this.verifyCookieHeader(req.headers.cookie);
-        if (!alreadyAuthed) {
+
+        if (req.method === 'GET') {
+          if (alreadyAuthed) {
+            const cookieVal = this.createSessionCookieValue();
+            res.setHeader('Set-Cookie', this.buildSetCookieHeader(cookieVal, isHttpsRequest(req)));
+            res.redirect(302, '/');
+            return;
+          }
+
+          if (isPrefetchOrPreviewRequest(req)) {
+            res.status(204).end();
+            return;
+          }
+
           if (this.maxActivations > 0 && this.activationsUsed >= this.maxActivations) {
             sendSilentNotFound(res);
             return;
           }
-          this.activationsUsed += 1;
-          this.onActivation?.();
+
+          const challenge = this.createActivationChallenge();
+          res.status(200).type('text/html; charset=utf-8').send(this.renderActivationPage(challenge));
+          return;
         }
+
+        // POST /join/:token — completes device activation and issues the HttpOnly session cookie
+        const rawHeaderChallenge = req.headers['x-invite-challenge'];
+        const headerChallenge =
+          (Array.isArray(rawHeaderChallenge) ? rawHeaderChallenge[0] : rawHeaderChallenge)?.trim() ?? '';
+        const rawQueryChallenge = req.query?.c;
+        const queryChallenge = typeof rawQueryChallenge === 'string' ? rawQueryChallenge.trim() : '';
+        const isFetchActivation = headerChallenge.length > 0;
+
+        if (alreadyAuthed) {
+          const cookieVal = this.createSessionCookieValue();
+          res.setHeader('Set-Cookie', this.buildSetCookieHeader(cookieVal, isHttpsRequest(req)));
+          if (isFetchActivation) {
+            res.status(204).end();
+          } else {
+            res.redirect(303, '/');
+          }
+          return;
+        }
+
+        const challenge = headerChallenge || queryChallenge;
+        const verified = this.verifyActivationChallenge(challenge);
+        if (!verified.valid || !verified.sig) {
+          this.recordFailedAttempt(ip);
+          sendSilentNotFound(res);
+          return;
+        }
+
+        if (this.maxActivations > 0 && this.activationsUsed >= this.maxActivations) {
+          sendSilentNotFound(res);
+          return;
+        }
+
+        this.markChallengeConsumed(verified.sig);
+        this.activationsUsed += 1;
+        this.onActivation?.({
+          ip,
+          userAgent: getClientUserAgent(req),
+          activationsUsed: this.activationsUsed,
+          maxActivations: this.maxActivations,
+        });
 
         const cookieVal = this.createSessionCookieValue();
         res.setHeader('Set-Cookie', this.buildSetCookieHeader(cookieVal, isHttpsRequest(req)));
-        res.redirect(302, '/');
+        if (isFetchActivation) {
+          res.status(204).end();
+        } else {
+          res.redirect(303, '/');
+        }
         return;
       }
 
