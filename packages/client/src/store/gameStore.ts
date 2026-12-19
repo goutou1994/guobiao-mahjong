@@ -1,0 +1,534 @@
+import { create } from 'zustand';
+import { io, type Socket } from 'socket.io-client';
+import {
+  type GameStateView,
+  type PlayerActionPayload,
+  type PlayerView,
+  type RoomConfig,
+  type RoundSettlement,
+  type TileKind,
+} from '@mahjong/shared';
+import { soundEngine } from '../audio/soundEngine';
+import type { TileThemeId } from '../three/themes/tileThemeTypes';
+import {
+  detectGrandWinFromWinner,
+  type GrandWinPayload,
+} from '../components/GrandWinCinema';
+
+export type CameraPreset = 'standard' | 'overhead' | 'closeup';
+export type TableTheme = 'emerald' | 'jade' | 'indigo';
+export type AOQuality = 'high' | 'medium' | 'off';
+
+export interface HandTileScreenPos {
+  tileId: number;
+  tileKind: TileKind;
+  x: number;
+  y: number;
+}
+
+export type CalloutActionType =
+  | 'chi'
+  | 'pong'
+  | 'ming_kong'
+  | 'an_kong'
+  | 'add_kong'
+  | 'flower'
+  | 'hu'
+  | 'draw_game';
+
+export interface ActionBanner {
+  id: number;
+  actionType: CalloutActionType;
+  text: string;
+  subtext?: string;
+  seat: number;
+  avatar?: string | null;
+  tileKind?: TileKind;
+  tileTheme?: TileThemeId;
+}
+
+const STORAGE_TOKEN_KEY = 'mcr_mahjong_token';
+const STORAGE_NAME_KEY = 'mcr_mahjong_name';
+const STORAGE_AVATAR_KEY = 'mcr_mahjong_avatar';
+const STORAGE_THEME_KEY = 'mcr_mahjong_theme';
+const STORAGE_TILE_THEME_KEY = 'mcr_mahjong_tile_theme';
+const STORAGE_CUSTOM_BACK_KEY = 'mcr_mahjong_custom_back_color';
+const STORAGE_AO_QUALITY_KEY = 'mcr_mahjong_ao_quality';
+
+export const CLASSIC_BACK_PRESETS: readonly { name: string; hex: string }[] = [
+  { name: '翡翠绿', hex: '#16805f' },
+  { name: '碧海蓝', hex: '#1d6fa5' },
+  { name: '宫廷红', hex: '#b91c1c' },
+  { name: '琉璃紫', hex: '#6d28d9' },
+  { name: '琥珀金', hex: '#b47418' },
+  { name: '樱花粉', hex: '#d94688' },
+  { name: '青瓷灰', hex: '#475569' },
+  { name: '墨玉黑', hex: '#1f2937' },
+];
+
+function loadOrCreateToken(): string {
+  let t = localStorage.getItem(STORAGE_TOKEN_KEY);
+  if (!t) {
+    t =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `p_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(STORAGE_TOKEN_KEY, t);
+  }
+  return t;
+}
+
+interface GameStoreState {
+  socket: Socket | null;
+  connected: boolean;
+  token: string;
+  playerName: string;
+  playerAvatar: string | null;
+  gameState: GameStateView | null;
+  lastError: string | null;
+
+  // Interactive UI state
+  selectedTileId: number | null;
+  hoveredTileKind: TileKind | null;
+  handScreenPositions: HandTileScreenPos[];
+  cameraPreset: CameraPreset;
+  theme: TableTheme;
+  tileTheme: TileThemeId;
+  customBackColor: string;
+  aoQuality: AOQuality;
+  muted: boolean;
+  volume: number;
+
+  // Beginner helper panels / modals
+  showLivePanel: boolean;
+  showFanCatalog: boolean;
+  showRecommender: boolean;
+  showPromptModal: boolean;
+  showGmModal: boolean;
+
+  // Notifications, visual callouts, Grand Win Cinema & GM previews
+  toast: string | null;
+  actionBanner: ActionBanner | null;
+  grandWinCinema: GrandWinPayload | null;
+  gmPreviewSettlement: RoundSettlement | null;
+  gmPreviewPlayers: (PlayerView | null)[] | null;
+
+  // Actions
+  connect: () => void;
+  setPlayerName: (name: string) => void;
+  setPlayerAvatar: (avatar: string | null) => void;
+  joinRoom: (name?: string) => void;
+  leaveRoom: () => void;
+  updateConfig: (patch: Partial<RoomConfig>) => void;
+  addBot: () => void;
+  removeBot: (seat: number) => void;
+  kickOffline: (seat: number) => void;
+  startGame: () => void;
+  nextRound: () => void;
+  returnLobby: () => void;
+  sendAction: (action: PlayerActionPayload) => void;
+  toggleAutoPlay: (enabled?: boolean) => void;
+
+  setSelectedTileId: (id: number | null) => void;
+  setHoveredTileKind: (kind: TileKind | null) => void;
+  setHandScreenPositions: (positions: HandTileScreenPos[]) => void;
+  setCameraPreset: (preset: CameraPreset) => void;
+  setTheme: (theme: TableTheme) => void;
+  setTileTheme: (tileTheme: TileThemeId) => void;
+  setCustomBackColor: (hex: string) => void;
+  setAoQuality: (quality: AOQuality) => void;
+  setMuted: (muted: boolean) => void;
+  setVolume: (vol: number) => void;
+
+  setShowLivePanel: (v: boolean) => void;
+  setShowFanCatalog: (v: boolean) => void;
+  setShowRecommender: (v: boolean) => void;
+  setShowPromptModal: (v: boolean) => void;
+  setShowGmModal: (v: boolean) => void;
+  setGrandWinCinema: (payload: GrandWinPayload | null) => void;
+  openGmPreview: (
+    cinema: GrandWinPayload | null,
+    settlement: RoundSettlement | null,
+    players?: (PlayerView | null)[] | null
+  ) => void;
+  closeGmPreview: () => void;
+  triggerCalloutPreview: (payload: Omit<ActionBanner, 'id'>) => void;
+  showToast: (msg: string) => void;
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let bannerTimer: ReturnType<typeof setTimeout> | null = null;
+let lastHandledSeq = 0;
+let lastSoundDiscardId: number | null = null;
+
+export const useGameStore = create<GameStoreState>((set, get) => ({
+  socket: null,
+  connected: false,
+  token: loadOrCreateToken(),
+  playerName: localStorage.getItem(STORAGE_NAME_KEY) || '',
+  playerAvatar: localStorage.getItem(STORAGE_AVATAR_KEY) || null,
+  gameState: null,
+  lastError: null,
+
+  selectedTileId: null,
+  hoveredTileKind: null,
+  handScreenPositions: [],
+  cameraPreset: 'standard',
+  theme: (localStorage.getItem(STORAGE_THEME_KEY) as TableTheme) || 'emerald',
+  tileTheme: (localStorage.getItem(STORAGE_TILE_THEME_KEY) as TileThemeId) || 'classic',
+  customBackColor: localStorage.getItem(STORAGE_CUSTOM_BACK_KEY) || '#16805f',
+  aoQuality:
+    (localStorage.getItem(STORAGE_AO_QUALITY_KEY) as AOQuality) === 'medium' ||
+    (localStorage.getItem(STORAGE_AO_QUALITY_KEY) as AOQuality) === 'off'
+      ? (localStorage.getItem(STORAGE_AO_QUALITY_KEY) as AOQuality)
+      : 'high',
+  muted: false,
+  volume: 0.65,
+
+  showLivePanel: true,
+  showFanCatalog: false,
+  showRecommender: false,
+  showPromptModal: false,
+  showGmModal: false,
+
+  toast: null,
+  actionBanner: null,
+  grandWinCinema: null,
+  gmPreviewSettlement: null,
+  gmPreviewPlayers: null,
+
+  connect: () => {
+    if (get().socket) return;
+
+    const socket = io({
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+      reconnectionDelay: 800,
+    });
+
+    socket.on('connect', () => {
+      set({ connected: true, lastError: null });
+      // Auto-rejoin if user had previously saved a name / active session
+      const { token, playerName, playerAvatar, tileTheme, customBackColor } = get();
+      if (playerName) {
+        socket.emit('room:join', {
+          token,
+          name: playerName,
+          avatar: playerAvatar,
+          tileTheme,
+          customBackColor,
+        });
+      }
+    });
+
+    socket.on('disconnect', () => {
+      set({ connected: false });
+    });
+
+    socket.on('room:error', (msg: string) => {
+      set({ lastError: msg });
+      get().showToast(msg);
+    });
+
+    socket.on('game:state', (state: GameStateView) => {
+      if (state.phase === 'lobby' || state.lastEvent?.type === 'round_start') {
+        lastSoundDiscardId = null;
+      }
+
+      // Process all newly emitted events in this transition (so an_kong / ming_kong / add_kong / flower / discard
+      // are never swallowed when immediately followed by a draw event!)
+      const batch =
+        state.recentEvents && state.recentEvents.length > 0
+          ? state.recentEvents
+          : state.lastEvent
+            ? [state.lastEvent]
+            : [];
+      const newEvents = batch.filter((ev) => ev.seq > lastHandledSeq);
+      if (newEvents.length > 0) {
+        lastHandledSeq = newEvents[newEvents.length - 1].seq;
+
+        let chosenBanner: Omit<ActionBanner, 'id'> | null = null;
+        let chosenBannerPriority = -1;
+        const bannerPriority = (t: CalloutActionType): number => {
+          if (t === 'hu' || t === 'draw_game') return 5;
+          if (t === 'an_kong' || t === 'ming_kong' || t === 'add_kong') return 4;
+          if (t === 'pong' || t === 'chi') return 3;
+          return 2; // flower
+        };
+        const setBanner = (payload: Omit<ActionBanner, 'id'>) => {
+          const prio = bannerPriority(payload.actionType);
+          if (prio >= chosenBannerPriority) {
+            chosenBanner = payload;
+            chosenBannerPriority = prio;
+          }
+        };
+
+        let playedDiscardSound = false;
+        let triggeredGrandWin = false;
+
+        for (const ev of newEvents) {
+          const actor = state.players[ev.seat];
+          const actorName = actor?.name ?? '';
+          const baseMeta = {
+            seat: ev.seat,
+            avatar: actor?.avatar ?? null,
+            tileKind: ev.tileKind,
+            tileTheme: actor?.tileTheme ?? 'classic',
+          };
+
+          if (ev.type === 'round_start') {
+            soundEngine.playDice();
+          } else if (ev.type === 'draw') {
+            if (ev.seat === state.mySeat) soundEngine.playDraw();
+          } else if (ev.type === 'discard') {
+            soundEngine.playDiscard(actor?.tileTheme);
+            playedDiscardSound = true;
+            if (state.lastDiscard) lastSoundDiscardId = state.lastDiscard.tile.id;
+          } else if (ev.type === 'flower') {
+            soundEngine.playFlower();
+            setBanner({ actionType: 'flower', text: '补花', subtext: actorName, ...baseMeta });
+          } else if (ev.type === 'chi') {
+            soundEngine.playMeld();
+            setBanner({ actionType: 'chi', text: '吃', subtext: actorName, ...baseMeta });
+          } else if (ev.type === 'pong') {
+            soundEngine.playMeld();
+            setBanner({ actionType: 'pong', text: '碰', subtext: actorName, ...baseMeta });
+          } else if (ev.type === 'ming_kong' || ev.type === 'an_kong' || ev.type === 'add_kong') {
+            soundEngine.playMeld();
+            const label = ev.type === 'an_kong' ? '暗杠' : ev.type === 'add_kong' ? '加杠' : '明杠';
+            setBanner({ actionType: ev.type, text: label, subtext: actorName, ...baseMeta });
+          } else if (ev.type === 'hu') {
+            if (!triggeredGrandWin && chosenBannerPriority < 5) {
+              const winners = state.roundSettlement?.winners ?? [];
+              const topWinner =
+                winners.length > 0
+                  ? [...winners].sort((a, b) => b.fanResult.totalFan - a.fanResult.totalFan)[0]
+                  : undefined;
+              const winnerPlayer = topWinner ? state.players[topWinner.seat] : null;
+              const grandPayload =
+                topWinner && winnerPlayer
+                  ? detectGrandWinFromWinner(
+                      topWinner,
+                      winnerPlayer.name,
+                      winnerPlayer.avatar,
+                      winnerPlayer.tileTheme
+                    )
+                  : null;
+              if (grandPayload) {
+                set({ grandWinCinema: grandPayload });
+                triggeredGrandWin = true;
+              } else {
+                soundEngine.playHu();
+                const isMultiHu = winners.length > 1;
+                const multiNames = isMultiHu
+                  ? winners.map((w) => state.players[w.seat]?.name ?? `座位${w.seat + 1}`).join(' / ')
+                  : actorName;
+                setBanner({
+                  actionType: 'hu',
+                  text: isMultiHu ? '一炮多响' : '和牌',
+                  subtext: multiNames,
+                  ...baseMeta,
+                });
+              }
+            }
+          } else if (ev.type === 'draw_game') {
+            setBanner({
+              actionType: 'draw_game',
+              text: '荒庄流局',
+              subtext: '牌墙已摸空',
+              seat: ev.seat,
+            });
+          }
+        }
+
+        if (!triggeredGrandWin && chosenBanner) {
+          triggerBanner(set, chosenBanner);
+        }
+
+        if (!playedDiscardSound && state.lastDiscard && state.lastDiscard.tile.id !== lastSoundDiscardId) {
+          const hadPrevState = get().gameState !== null && get().gameState?.phase !== 'lobby';
+          lastSoundDiscardId = state.lastDiscard.tile.id;
+          if (hadPrevState) {
+            const discarderTheme = state.players[state.lastDiscard.seat]?.tileTheme;
+            soundEngine.playDiscard(discarderTheme);
+          }
+        }
+      }
+
+      // Clear selected tile if no longer in hand
+      const me = state.mySeat !== null ? state.players[state.mySeat] : null;
+      const prevSel = get().selectedTileId;
+      const stillHasSel = prevSel !== null && me?.hand?.some((t) => t.id === prevSel);
+
+      set({
+        gameState: state,
+        selectedTileId: stillHasSel ? prevSel : null,
+      });
+    });
+
+    set({ socket });
+  },
+
+  setPlayerName: (name) => {
+    localStorage.setItem(STORAGE_NAME_KEY, name);
+    set({ playerName: name });
+  },
+
+  setPlayerAvatar: (avatar) => {
+    if (avatar) localStorage.setItem(STORAGE_AVATAR_KEY, avatar);
+    else localStorage.removeItem(STORAGE_AVATAR_KEY);
+    set({ playerAvatar: avatar });
+    const { socket, gameState } = get();
+    if (socket && gameState?.mySeat !== null && gameState?.mySeat !== undefined) {
+      socket.emit('room:update_avatar', { avatar });
+    }
+  },
+
+  joinRoom: (nameArg) => {
+    const { socket, token, playerName, playerAvatar, tileTheme, customBackColor } = get();
+    const finalName = (nameArg ?? playerName).trim() || '麻友';
+    localStorage.setItem(STORAGE_NAME_KEY, finalName);
+    set({ playerName: finalName });
+    socket?.emit('room:join', {
+      token,
+      name: finalName,
+      avatar: playerAvatar,
+      tileTheme,
+      customBackColor,
+    });
+  },
+
+  leaveRoom: () => {
+    get().socket?.emit('room:leave');
+  },
+
+  updateConfig: (patch) => {
+    get().socket?.emit('room:update_config', patch);
+  },
+
+  addBot: () => {
+    get().socket?.emit('room:add_bot');
+  },
+
+  removeBot: (seat) => {
+    get().socket?.emit('room:remove_bot', { seat });
+  },
+
+  kickOffline: (seat) => {
+    get().socket?.emit('room:kick_offline', { seat });
+  },
+
+  startGame: () => {
+    get().socket?.emit('room:start_game');
+  },
+
+  nextRound: () => {
+    get().socket?.emit('room:next_round');
+  },
+
+  returnLobby: () => {
+    get().socket?.emit('room:return_lobby');
+  },
+
+  sendAction: (action) => {
+    get().socket?.emit('game:action', action);
+    if (action.type === 'discard') {
+      set({ selectedTileId: null });
+    }
+  },
+
+  toggleAutoPlay: (enabled) => {
+    get().socket?.emit('game:toggle_autoplay', enabled !== undefined ? { enabled } : {});
+  },
+
+  setSelectedTileId: (id) => {
+    if (id !== null) soundEngine.playSelect();
+    set({ selectedTileId: id });
+  },
+
+  setHoveredTileKind: (kind) => set({ hoveredTileKind: kind }),
+  setHandScreenPositions: (positions) => set({ handScreenPositions: positions }),
+  setCameraPreset: (cameraPreset) => set({ cameraPreset }),
+  setTheme: (theme) => {
+    localStorage.setItem(STORAGE_THEME_KEY, theme);
+    set({ theme });
+  },
+
+  setTileTheme: (tileTheme) => {
+    localStorage.setItem(STORAGE_TILE_THEME_KEY, tileTheme);
+    set({ tileTheme });
+    const { socket, gameState, customBackColor } = get();
+    if (socket && gameState?.mySeat !== null && gameState?.mySeat !== undefined) {
+      socket.emit('room:update_tile_style', { tileTheme, customBackColor });
+    }
+  },
+
+  setCustomBackColor: (hex) => {
+    localStorage.setItem(STORAGE_CUSTOM_BACK_KEY, hex);
+    set({ customBackColor: hex });
+    const { socket, gameState, tileTheme } = get();
+    if (socket && gameState?.mySeat !== null && gameState?.mySeat !== undefined) {
+      socket.emit('room:update_tile_style', { tileTheme, customBackColor: hex });
+    }
+  },
+
+  setAoQuality: (aoQuality) => {
+    localStorage.setItem(STORAGE_AO_QUALITY_KEY, aoQuality);
+    set({ aoQuality });
+  },
+
+  setMuted: (muted) => {
+    soundEngine.muted = muted;
+    set({ muted });
+  },
+
+  setVolume: (volume) => {
+    soundEngine.volume = volume;
+    set({ volume });
+  },
+
+  setShowLivePanel: (showLivePanel) => set({ showLivePanel }),
+  setShowFanCatalog: (showFanCatalog) => set({ showFanCatalog }),
+  setShowRecommender: (showRecommender) => set({ showRecommender }),
+  setShowPromptModal: (showPromptModal) => set({ showPromptModal }),
+  setShowGmModal: (showGmModal) => set({ showGmModal }),
+  setGrandWinCinema: (grandWinCinema) => set({ grandWinCinema }),
+
+  openGmPreview: (cinema, settlement, players = null) =>
+    set({
+      showGmModal: false,
+      grandWinCinema: cinema,
+      gmPreviewSettlement: settlement,
+      gmPreviewPlayers: players,
+    }),
+
+  closeGmPreview: () =>
+    set({
+      grandWinCinema: null,
+      gmPreviewSettlement: null,
+      gmPreviewPlayers: null,
+    }),
+
+  triggerCalloutPreview: (payload) => {
+    set({ showGmModal: false });
+    if (payload.actionType === 'flower') soundEngine.playFlower();
+    else if (payload.actionType === 'hu') soundEngine.playHu();
+    else if (payload.actionType !== 'draw_game') soundEngine.playMeld();
+    triggerBanner(set, payload);
+  },
+
+  showToast: (msg) => {
+    if (toastTimer) clearTimeout(toastTimer);
+    set({ toast: msg });
+    toastTimer = setTimeout(() => set({ toast: null }), 2800);
+  },
+}));
+
+function triggerBanner(
+  set: (partial: Partial<GameStoreState>) => void,
+  payload: Omit<ActionBanner, 'id'>
+): void {
+  if (bannerTimer) clearTimeout(bannerTimer);
+  set({ actionBanner: { id: Date.now(), ...payload } });
+  bannerTimer = setTimeout(() => set({ actionBanner: null }), 1580);
+}

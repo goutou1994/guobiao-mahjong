@@ -1,0 +1,260 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #060d1c;
+    color: #f4ecda;
+    font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  }
+}
+
+/* ================= 雀魂风 · 皇家蓝金主题组件样式 ================= */
+@layer components {
+  .ms-panel {
+    background: linear-gradient(162deg, rgba(15, 33, 68, 0.95) 0%, rgba(8, 19, 41, 0.97) 100%);
+    border: 1px solid rgba(218, 180, 102, 0.52);
+    box-shadow:
+      0 24px 64px rgba(2, 6, 18, 0.82),
+      0 0 0 1px rgba(10, 22, 48, 0.9),
+      inset 0 1px 0 rgba(255, 236, 186, 0.22),
+      inset 0 0 28px rgba(32, 74, 148, 0.22);
+    backdrop-filter: blur(14px);
+  }
+
+  .ms-panel-soft {
+    background: linear-gradient(165deg, rgba(14, 30, 62, 0.88) 0%, rgba(7, 16, 36, 0.92) 100%);
+    border: 1px solid rgba(214, 174, 96, 0.42);
+    box-shadow:
+      0 14px 36px rgba(2, 6, 18, 0.65),
+      inset 0 1px 0 rgba(255, 236, 186, 0.16);
+    backdrop-filter: blur(12px);
+  }
+
+  .ms-header {
+    background: linear-gradient(
+      90deg,
+      rgba(24, 52, 104, 0.88) 0%,
+      rgba(14, 32, 68, 0.92) 50%,
+      rgba(26, 54, 106, 0.88) 100%
+    );
+    border-bottom: 1px solid rgba(218, 180, 102, 0.36);
+    box-shadow: inset 0 -1px 0 rgba(255, 236, 186, 0.08);
+  }
+
+  .ms-card {
+    background: linear-gradient(165deg, rgba(18, 39, 78, 0.72) 0%, rgba(10, 23, 49, 0.84) 100%);
+    border: 1px solid rgba(214, 174, 96, 0.26);
+    box-shadow: inset 0 1px 0 rgba(255, 238, 194, 0.08);
+  }
+
+  .ms-card-active {
+    background: linear-gradient(165deg, rgba(31, 65, 125, 0.85) 0%, rgba(15, 34, 72, 0.92) 100%);
+    border: 1px solid rgba(242, 206, 126, 0.78);
+    box-shadow:
+      0 0 18px rgba(218, 176, 92, 0.2),
+      inset 0 1px 0 rgba(255, 240, 200, 0.25);
+  }
+
+  .ms-btn-gold {
+    background: linear-gradient(180deg, #fae2a3 0%, #dfa94c 52%, #b57e24 100%);
+    color: #1c1205;
+    border: 1px solid #ffefc2;
+    box-shadow:
+      0 6px 18px rgba(196, 138, 38, 0.35),
+      inset 0 1px 1px rgba(255, 255, 255, 0.65);
+    transition: all 0.18s ease;
+  }
+  .ms-btn-gold:hover:not(:disabled) {
+    filter: brightness(1.08);
+    box-shadow:
+      0 8px 24px rgba(226, 171, 68, 0.5),
+      inset 0 1px 2px rgba(255, 255, 255, 0.85);
+    transform: translateY(-1px);
+  }
+  .ms-btn-gold:active:not(:disabled) {
+    transform: translateY(0) scale(0.98);
+  }
+
+  .ms-btn-navy {
+    background: linear-gradient(180deg, rgba(26, 56, 110, 0.9) 0%, rgba(13, 29, 62, 0.94) 100%);
+    color: #f3e6c8;
+    border: 1px solid rgba(216, 177, 98, 0.42);
+    box-shadow:
+      0 4px 12px rgba(2, 8, 22, 0.45),
+      inset 0 1px 0 rgba(255, 236, 186, 0.16);
+    transition: all 0.18s ease;
+  }
+  .ms-btn-navy:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgba(37, 76, 145, 0.94) 0%, rgba(18, 41, 86, 0.96) 100%);
+    border-color: rgba(244, 211, 136, 0.78);
+    color: #fff8e6;
+  }
+
+  .ms-title-gold {
+    background: linear-gradient(180deg, #fff6db 0%, #ebd08c 55%, #c5923d 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .ms-divider {
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(218, 180, 102, 0.45) 50%,
+      transparent 100%
+    );
+  }
+}
+
+/* Custom gold-tinted scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(8, 18, 38, 0.55);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(214, 174, 96, 0.38);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(240, 204, 126, 0.65);
+}
+
+/* ================= 吃碰杠胡书法印章动效（全程清晰，仅结尾柔和虚化淡出） ================= */
+@keyframes calloutSlam {
+  0% {
+    opacity: 0;
+    transform: scale(1.85) rotate(-4deg);
+    filter: blur(0px);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(0.95) rotate(1deg);
+    filter: blur(0px);
+  }
+  24% {
+    opacity: 1;
+    transform: scale(1.02) rotate(0deg);
+    filter: blur(0px);
+  }
+  82% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.08) translateY(-10px);
+    filter: blur(6px);
+  }
+}
+
+@keyframes calloutRibbon {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.18);
+  }
+  18% {
+    opacity: 0.96;
+    transform: scaleX(1.03);
+  }
+  30% {
+    opacity: 0.96;
+    transform: scaleX(1);
+  }
+  82% {
+    opacity: 0.96;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.14);
+  }
+}
+
+@keyframes calloutShockwave {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.45);
+  }
+  52% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.95);
+  }
+}
+
+@keyframes calloutSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes calloutSpark {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.3);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(calc(var(--sx) * 0.45), calc(var(--sy) * 0.45)) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--sx), var(--sy)) scale(0.2);
+  }
+}
+
+.animate-callout-slam {
+  animation: calloutSlam 1.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-callout-ribbon {
+  animation: calloutRibbon 1.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-callout-shockwave {
+  animation: calloutShockwave 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-callout-spin {
+  animation: calloutSpinSlow 14s linear infinite;
+}
+.animate-callout-spark {
+  animation: calloutSpark 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes fanStampIn {
+  0% {
+    opacity: 0;
+    transform: scale(1.38) translateY(-6px);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.96) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-fan-stamp {
+  animation: fanStampIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

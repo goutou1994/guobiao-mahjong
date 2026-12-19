@@ -1,0 +1,514 @@
+import cors from 'cors';
+import express from 'express';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Server } from 'socket.io';
+import type {
+  MatchLength,
+  PlayerActionPayload,
+  RoomConfig,
+  ScoringMode,
+  TileThemeId,
+} from '@mahjong/shared';
+import { MahjongGameEngine } from './gameEngine.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function parseCliAndEnvConfig(): {
+  port: number;
+  gmMode: boolean;
+  roomConfig: Partial<RoomConfig>;
+} {
+  const args = process.argv.slice(2);
+  const getArg = (flag: string): string | undefined => {
+    const idx = args.indexOf(flag);
+    if (idx >= 0 && idx + 1 < args.length) return args[idx + 1];
+    const eq = args.find((a) => a.startsWith(`${flag}=`));
+    if (eq) return eq.slice(flag.length + 1);
+    return undefined;
+  };
+
+  const rawPort = Number(getArg('--port') ?? process.env.PORT ?? 3000);
+  const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535 ? rawPort : 3000;
+  const gmMode =
+    args.includes('--gm') ||
+    args.includes('-gm') ||
+    process.env.GM_MODE === 'true' ||
+    process.env.GM === '1' ||
+    process.env.GM === 'true';
+  const turnTimeoutRaw = getArg('--turn-timeout') ?? process.env.TURN_TIMEOUT;
+  const claimTimeoutRaw = getArg('--claim-timeout') ?? process.env.CLAIM_TIMEOUT;
+  const offlineGraceRaw = getArg('--offline-grace') ?? process.env.OFFLINE_GRACE;
+  const scoringRaw = getArg('--scoring') ?? process.env.SCORING_MODE;
+  const matchLengthRaw = getArg('--match-length') ?? process.env.MATCH_LENGTH;
+  const noFlowers = args.includes('--no-flowers') || process.env.ENABLE_FLOWERS === 'false';
+
+  const roomConfig: Partial<RoomConfig> = {};
+  const parseCliInt = (raw: string, min: number, max: number, fallback: number): number => {
+    const n = Math.floor(Number(raw));
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  };
+  if (turnTimeoutRaw !== undefined) roomConfig.turnTimeoutSec = parseCliInt(turnTimeoutRaw, 0, 300, 30);
+  if (claimTimeoutRaw !== undefined) roomConfig.claimTimeoutSec = parseCliInt(claimTimeoutRaw, 0, 120, 15);
+  if (offlineGraceRaw !== undefined) roomConfig.offlineGraceSec = parseCliInt(offlineGraceRaw, 5, 180, 20);
+  if (scoringRaw === 'mcr' || scoringRaw === 'simple') roomConfig.scoringMode = scoringRaw as ScoringMode;
+  if (matchLengthRaw === 'single' || matchLengthRaw === 'round' || matchLengthRaw === 'full') {
+    roomConfig.matchLength = matchLengthRaw as MatchLength;
+  }
+  if (noFlowers) roomConfig.enableFlowers = false;
+
+  return { port, gmMode, roomConfig };
+}
+
+function getLocalAddresses(port: number): string[] {
+  const urls: string[] = [`http://localhost:${port}`];
+  const nets = os.networkInterfaces();
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] ?? []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        urls.push(`http://${net.address}:${port}`);
+      }
+    }
+  }
+  return urls;
+}
+
+const { port, gmMode, roomConfig } = parseCliAndEnvConfig();
+const engine = new MahjongGameEngine(roomConfig);
+engine.gmMode = gmMode;
+const addresses = getLocalAddresses(port);
+engine.serverAddresses = addresses;
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, phase: engine.phase, addresses });
+});
+
+// Serve built client static files in production (single-port LAN mode)
+const clientDistDir = path.resolve(__dirname, '../../client/dist');
+if (fs.existsSync(clientDistDir)) {
+  app.use(express.static(clientDistDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/socket.io') || req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(clientDistDir, 'index.html'));
+  });
+}
+
+const httpServer = http.createServer(app);
+const io = new Server(httpServer, {
+  cors: { origin: '*' },
+});
+
+const socketToToken = new Map<string, string>();
+const offlineTimers = new Map<string, NodeJS.Timeout>();
+let deadlineTimer: NodeJS.Timeout | null = null;
+let autoActionTimer: NodeJS.Timeout | null = null;
+let scheduledAutoKey: string | null = null;
+
+function clearOfflineTimer(token: string): void {
+  const prev = offlineTimers.get(token);
+  if (prev) {
+    clearTimeout(prev);
+    offlineTimers.delete(token);
+  }
+}
+
+function clearAllOfflineTimers(): void {
+  for (const timer of offlineTimers.values()) {
+    clearTimeout(timer);
+  }
+  offlineTimers.clear();
+}
+
+function scheduleOfflineTimer(token: string): void {
+  clearOfflineTimer(token);
+  const graceMs = engine.config.offlineGraceSec * 1000;
+  const timer = setTimeout(() => {
+    offlineTimers.delete(token);
+    const curSeat = engine.findSeatByToken(token);
+    if (curSeat === null) return;
+    const p = engine.players[curSeat];
+    if (!p || p.connected) return;
+    if (engine.phase === 'lobby') {
+      // Prevent lobby deadlock if host went offline while other connected humans are waiting
+      if (engine.transferHostIfOffline()) {
+        broadcastState();
+      }
+      return;
+    }
+    let changed = false;
+    if (!p.autoPlay) {
+      p.autoPlay = true;
+      changed = true;
+    }
+    if (engine.transferHostIfOffline()) {
+      changed = true;
+    }
+    if (changed) {
+      broadcastState();
+    }
+  }, graceMs);
+  offlineTimers.set(token, timer);
+}
+
+function broadcastState(): void {
+  for (const [, socket] of io.sockets.sockets) {
+    const token = socketToToken.get(socket.id);
+    const seat = token ? engine.findSeatByToken(token) : null;
+    socket.emit('game:state', engine.getStateViewForSeat(seat));
+  }
+  scheduleTimers();
+}
+
+function scheduleTimers(): void {
+  if (deadlineTimer) {
+    clearTimeout(deadlineTimer);
+    deadlineTimer = null;
+  }
+
+  // Schedule turn/claim timeout
+  if (engine.turnDeadline !== null) {
+    const delay = Math.max(50, engine.turnDeadline - Date.now());
+    deadlineTimer = setTimeout(() => {
+      deadlineTimer = null;
+      try {
+        if (engine.executeTimeout()) {
+          broadcastState();
+        }
+      } catch (err) {
+        console.error('[mahjong] executeTimeout error:', err);
+      }
+    }, delay);
+  }
+
+  // Schedule bots & hosted autoPlay actions with natural readable pacing
+  const pendingAuto = engine.getPendingAutomatedSeats();
+  if (pendingAuto.length === 0) {
+    if (autoActionTimer) {
+      clearTimeout(autoActionTimer);
+      autoActionTimer = null;
+      scheduledAutoKey = null;
+    }
+    return;
+  }
+
+  const first = pendingAuto[0];
+  const nextKey = `${engine.phase}:${engine.lastEvent?.seq ?? 0}:${first.seat}:${first.kind}`;
+  // Avoid resetting an already-scheduled bot/autoplay timer on unrelated cosmetic updates
+  if (autoActionTimer && scheduledAutoKey === nextKey) {
+    return;
+  }
+
+  if (autoActionTimer) {
+    clearTimeout(autoActionTimer);
+    autoActionTimer = null;
+  }
+
+  scheduledAutoKey = nextKey;
+  const delayMs = first.kind === 'bot' ? 680 : 480;
+  autoActionTimer = setTimeout(() => {
+    autoActionTimer = null;
+    scheduledAutoKey = null;
+    try {
+      let ok =
+        first.kind === 'bot'
+          ? engine.executeBotForSeat(first.seat)
+          : engine.executeAutoPlayForSeat(first.seat);
+      // Safe fallback so a bot/autoplay seat can never deadlock the room
+      if (!ok) {
+        if (engine.phase === 'waiting_claims') {
+          ok = engine.handleAction(first.seat, { type: 'pass' }).ok;
+        } else if (engine.phase === 'playing_turn' && engine.currentTurnSeat === first.seat) {
+          ok = engine.executeTimeout();
+        }
+      }
+      if (ok) {
+        broadcastState();
+      } else {
+        scheduleTimers();
+      }
+    } catch (err) {
+      console.error('[mahjong] automated action error:', err);
+      try {
+        if (engine.phase === 'waiting_claims') {
+          engine.handleAction(first.seat, { type: 'pass' });
+          broadcastState();
+        } else if (engine.phase === 'playing_turn' && engine.currentTurnSeat === first.seat) {
+          if (engine.executeTimeout()) broadcastState();
+        }
+      } catch (fallbackErr) {
+        console.error('[mahjong] automated fallback error:', fallbackErr);
+      }
+    }
+  }, delayMs);
+}
+
+io.on('connection', (socket) => {
+  // Send initial spectator state
+  socket.emit('game:state', engine.getStateViewForSeat(null));
+
+  socket.on(
+    'room:join',
+    (payload: {
+      token: string;
+      name: string;
+      avatar?: string | null;
+      tileTheme?: TileThemeId | null;
+      customBackColor?: string | null;
+    }) => {
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        typeof payload.token !== 'string' ||
+        payload.token.trim().length === 0 ||
+        payload.token.length > 128
+      ) {
+        socket.emit('room:error', '无效的会话标识。');
+        return;
+      }
+
+      const token = payload.token.trim();
+      const safeName = typeof payload.name === 'string' ? payload.name : '麻友';
+
+      const res = engine.joinHuman(
+        token,
+        safeName || '麻友',
+        payload.avatar,
+        payload.tileTheme,
+        payload.customBackColor
+      );
+      if (!res.ok) {
+        socket.emit('room:error', res.error ?? '加入房间失败。');
+        return;
+      }
+
+      // Only cancel offline timer & unbind stale sockets AFTER join succeeds
+      clearOfflineTimer(token);
+
+      for (const [sid, t] of socketToToken.entries()) {
+        if (t === token && sid !== socket.id) {
+          socketToToken.delete(sid);
+          io.sockets.sockets
+            .get(sid)
+            ?.emit('room:error', '你的账号已在其他窗口重连，当前页面已切换为观战模式。');
+        }
+      }
+
+      socketToToken.set(socket.id, token);
+      // If current host is offline and no offline timer is pending (e.g. timer fired before this human joined),
+      // transfer host immediately or schedule transfer so lobby never deadlocks.
+      const offlineHost = engine.players.find((p) => p && !p.isBot && p.isHost && !p.connected);
+      if (offlineHost && !offlineTimers.has(offlineHost.token)) {
+        if (!engine.transferHostIfOffline()) {
+          scheduleOfflineTimer(offlineHost.token);
+        }
+      }
+      broadcastState();
+    }
+  );
+
+  socket.on('room:update_avatar', (payload: { avatar: string | null }) => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    const res = engine.updateAvatar(token, payload?.avatar ?? null);
+    if (!res.ok) socket.emit('room:error', res.error);
+    else broadcastState();
+  });
+
+  socket.on(
+    'room:update_tile_style',
+    (payload: { tileTheme?: TileThemeId; customBackColor?: string }) => {
+      const token = socketToToken.get(socket.id);
+      if (!token) return;
+      const res = engine.updateTileStyle(token, payload?.tileTheme, payload?.customBackColor);
+      if (!res.ok) socket.emit('room:error', res.error);
+      else broadcastState();
+    }
+  );
+
+  socket.on('room:leave', () => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    if (engine.leaveSeatInLobby(token)) {
+      clearOfflineTimer(token);
+      socketToToken.delete(socket.id);
+      broadcastState();
+    }
+  });
+
+  socket.on('room:update_config', (patch: Partial<RoomConfig>) => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    const res = engine.updateConfig(token, patch);
+    if (!res.ok) socket.emit('room:error', res.error);
+    else broadcastState();
+  });
+
+  socket.on('room:add_bot', () => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    const res = engine.addBot(token);
+    if (!res.ok) socket.emit('room:error', res.error);
+    else broadcastState();
+  });
+
+  socket.on('room:remove_bot', (payload: { seat: number }) => {
+    const token = socketToToken.get(socket.id);
+    if (!token || !payload || typeof payload.seat !== 'number') return;
+    const res = engine.removeBot(token, payload.seat);
+    if (!res.ok) socket.emit('room:error', res.error);
+    else broadcastState();
+  });
+
+  socket.on('room:kick_offline', (payload: { seat: number }) => {
+    const token = socketToToken.get(socket.id);
+    if (!token || !payload || typeof payload.seat !== 'number') return;
+    const res = engine.kickOfflinePlayerInLobby(token, payload.seat);
+    if (!res.ok) {
+      socket.emit('room:error', res.error);
+    } else {
+      if (res.kickedToken) {
+        clearOfflineTimer(res.kickedToken);
+        for (const [sid, t] of socketToToken.entries()) {
+          if (t === res.kickedToken) socketToToken.delete(sid);
+        }
+      }
+      broadcastState();
+    }
+  });
+
+  socket.on('room:start_game', () => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    const res = engine.startMatch(token);
+    if (!res.ok) {
+      socket.emit('room:error', res.error);
+    } else {
+      // Ensure any human who disconnected in lobby before match start enters autoPlay after grace period
+      for (const p of engine.players) {
+        if (p && !p.isBot && !p.connected && !p.autoPlay) {
+          scheduleOfflineTimer(p.token);
+        }
+      }
+      broadcastState();
+    }
+  });
+
+  socket.on('room:next_round', () => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    const res = engine.startNextRound(token);
+    if (!res.ok) {
+      socket.emit('room:error', res.error);
+    } else {
+      // Ensure any offline human without autoPlay/timer enters autoPlay after grace period
+      for (const p of engine.players) {
+        if (p && !p.isBot && !p.connected && !p.autoPlay && !offlineTimers.has(p.token)) {
+          scheduleOfflineTimer(p.token);
+        }
+      }
+      broadcastState();
+    }
+  });
+
+  socket.on('room:return_lobby', () => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    const res = engine.returnToLobby(token);
+    if (!res.ok) {
+      socket.emit('room:error', res.error);
+    } else {
+      clearAllOfflineTimers();
+      broadcastState();
+    }
+  });
+
+  socket.on('game:toggle_autoplay', (payload?: { enabled?: boolean }) => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    const seat = engine.findSeatByToken(token);
+    if (seat === null) return;
+    const enabled = typeof payload?.enabled === 'boolean' ? payload.enabled : undefined;
+    engine.toggleAutoPlay(seat, enabled);
+    broadcastState();
+  });
+
+  socket.on('game:action', (action: PlayerActionPayload) => {
+    try {
+      const token = socketToToken.get(socket.id);
+      if (!token || !action || typeof action !== 'object') return;
+      const seat = engine.findSeatByToken(token);
+      if (seat === null) return;
+      const res = engine.handleAction(seat, action);
+      if (!res.ok) {
+        socket.emit('room:error', res.error);
+      } else {
+        broadcastState();
+      }
+    } catch (err) {
+      console.error('[mahjong] game:action error:', err);
+      socket.emit('room:error', '操作处理异常，请重试。');
+    }
+  });
+
+  socket.on('disconnect', () => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    socketToToken.delete(socket.id);
+
+    // Check if another socket already took over this token
+    const stillBound = [...socketToToken.values()].includes(token);
+    if (stillBound) return;
+
+    const seat = engine.disconnectHuman(token);
+    if (seat !== null) {
+      broadcastState();
+      // Auto-enable hosting after offlineGraceSec if still disconnected during active match
+      // (or transfer host in lobby if another connected human is waiting)
+      scheduleOfflineTimer(token);
+    }
+  });
+});
+
+httpServer.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[mahjong] 端口 ${port} 已被占用，请使用 --port <端口> 或 PORT=<端口> 指定其他端口。`);
+  } else {
+    console.error('[mahjong] HTTP 服务启动失败:', err);
+  }
+  process.exit(1);
+});
+
+function shutdownGracefully(signal: string): void {
+  console.log(`\n[mahjong] 收到 ${signal}，正在关闭服务...`);
+  if (deadlineTimer) clearTimeout(deadlineTimer);
+  if (autoActionTimer) clearTimeout(autoActionTimer);
+  clearAllOfflineTimers();
+  io.close(() => {
+    httpServer.close(() => process.exit(0));
+  });
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+
+process.on('SIGINT', () => shutdownGracefully('SIGINT'));
+process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
+
+httpServer.listen(port, '0.0.0.0', () => {
+  console.log('\n======================================================');
+  console.log('  中国国标麻将（WebGL 3D 多人联机版）服务已启动！');
+  console.log('======================================================');
+  for (const url of addresses) {
+    console.log(`  访问地址: ${url}`);
+  }
+  console.log(
+    `  默认配置: 8番起和(含花牌) | 花牌:${engine.config.enableFlowers ? '开' : '关'} | 计分:${engine.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} | 出牌:${engine.config.turnTimeoutSec || '不限时'}s | 响应:${engine.config.claimTimeoutSec || '不限时'}s${gmMode ? ' | [GM 调试模式已开启]' : ''}`
+  );
+  console.log('======================================================\n');
+});

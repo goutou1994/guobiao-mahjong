@@ -1,0 +1,26 @@
+{
+  "name": "guobiao-mahjong",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "packages/server",
+    "packages/client"
+  ],
+  "scripts": {
+    "dev": "npm run build -w @mahjong/shared && concurrently -n shared,server,client -c cyan,green,magenta \"npm run dev -w @mahjong/shared\" \"npm run dev -w @mahjong/server\" \"npm run dev -w @mahjong/client\"",
+    "build": "npm run build -w @mahjong/shared && npm run build -w @mahjong/server && npm run build -w @mahjong/client",
+    "start": "npm run start -w @mahjong/server",
+    "start:gm": "node packages/server/dist/index.js --gm",
+    "dev:gm": "npm run build -w @mahjong/shared && concurrently -n shared,server,client -c cyan,green,magenta \"npm run dev -w @mahjong/shared\" \"tsx watch packages/server/src/index.ts --gm\" \"npm run dev -w @mahjong/client\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "npm run typecheck -w @mahjong/shared && npm run typecheck -w @mahjong/server && npm run typecheck -w @mahjong/client"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

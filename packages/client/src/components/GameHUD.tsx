@@ -1,0 +1,650 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Bot,
+  Camera,
+  Compass,
+  Contrast,
+  Copy,
+  Crown,
+  Eye,
+  Palette,
+  PauseCircle,
+  PlayCircle,
+  Sparkles,
+  Upload,
+  Volume2,
+  VolumeX,
+  Wrench,
+} from 'lucide-react';
+import {
+  generateAdvisorPrompt,
+  tileKindToZh,
+  WIND_NAMES,
+  type PlayerView,
+} from '@mahjong/shared';
+import {
+  CLASSIC_BACK_PRESETS,
+  useGameStore,
+  type AOQuality,
+  type CameraPreset,
+  type TableTheme,
+} from '../store/gameStore';
+import { useHandAnalysis } from '../hooks/useHandAnalysis';
+import { TILE_THEMES, TILE_THEME_MAP } from '../three/themes/tileThemeTypes';
+import { processAvatarFile } from '../utils/avatarUpload';
+import { ActionCallout } from './ActionCallout';
+
+const CAMERA_CYCLE: CameraPreset[] = ['standard', 'overhead', 'closeup'];
+const CAMERA_LABELS: Record<CameraPreset, string> = {
+  standard: '标准视角',
+  overhead: '俯视牌河',
+  closeup: '近景手牌',
+};
+
+const THEME_CYCLE: TableTheme[] = ['emerald', 'jade', 'indigo'];
+const THEME_LABELS: Record<TableTheme, string> = {
+  emerald: '祖母绿桌',
+  jade: '碧青玉桌',
+  indigo: '御蓝曜桌',
+};
+
+const AO_CYCLE: AOQuality[] = ['high', 'medium', 'off'];
+const AO_LABELS: Record<AOQuality, string> = {
+  high: 'AO 高',
+  medium: 'AO 标准',
+  off: 'AO 关',
+};
+
+export const GameHUD: React.FC = () => {
+  const gameState = useGameStore((s) => s.gameState);
+  const cameraPreset = useGameStore((s) => s.cameraPreset);
+  const setCameraPreset = useGameStore((s) => s.setCameraPreset);
+  const theme = useGameStore((s) => s.theme);
+  const setTheme = useGameStore((s) => s.setTheme);
+  const tileTheme = useGameStore((s) => s.tileTheme);
+  const setTileTheme = useGameStore((s) => s.setTileTheme);
+  const customBackColor = useGameStore((s) => s.customBackColor);
+  const setCustomBackColor = useGameStore((s) => s.setCustomBackColor);
+  const aoQuality = useGameStore((s) => s.aoQuality);
+  const setAoQuality = useGameStore((s) => s.setAoQuality);
+  const setPlayerAvatar = useGameStore((s) => s.setPlayerAvatar);
+  const muted = useGameStore((s) => s.muted);
+  const setMuted = useGameStore((s) => s.setMuted);
+  const volume = useGameStore((s) => s.volume);
+  const setVolume = useGameStore((s) => s.setVolume);
+  const toggleAutoPlay = useGameStore((s) => s.toggleAutoPlay);
+
+  const showLivePanel = useGameStore((s) => s.showLivePanel);
+  const setShowFanCatalog = useGameStore((s) => s.setShowFanCatalog);
+  const setShowRecommender = useGameStore((s) => s.setShowRecommender);
+  const setShowPromptModal = useGameStore((s) => s.setShowPromptModal);
+  const setShowGmModal = useGameStore((s) => s.setShowGmModal);
+  const showToast = useGameStore((s) => s.showToast);
+
+  const hoveredTileKind = useGameStore((s) => s.hoveredTileKind);
+  const selectedTileId = useGameStore((s) => s.selectedTileId);
+  const handScreenPositions = useGameStore((s) => s.handScreenPositions);
+  const actionBanner = useGameStore((s) => s.actionBanner);
+  const toast = useGameStore((s) => s.toast);
+
+  const { analysis, visibleCounts } = useHandAnalysis();
+  const [remainingSec, setRemainingSec] = useState<number | null>(null);
+  const [showTileThemeMenu, setShowTileThemeMenu] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const deadline = gameState?.turnDeadline;
+    if (!deadline) {
+      setRemainingSec(null);
+      return;
+    }
+    const tick = () => {
+      setRemainingSec(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+    };
+    tick();
+    const id = setInterval(tick, 250);
+    return () => clearInterval(id);
+  }, [gameState?.turnDeadline]);
+
+  if (!gameState) return null;
+
+  const isPlaying = gameState.phase !== 'lobby';
+  const mySeat = gameState.mySeat;
+  const me = mySeat !== null ? gameState.players[mySeat] : null;
+  const activeTileThemeMeta = TILE_THEME_MAP.get(tileTheme) ?? TILE_THEMES[0];
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await processAvatarFile(file);
+      setPlayerAvatar(dataUrl);
+      showToast('头像已更新并同步给所有玩家！');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '头像上传失败');
+    }
+  };
+
+  const handleQuickCopyPrompt = async () => {
+    if (!gameState.config.enableAdvisorPrompt) {
+      showToast('房主已禁用 AI 军师提示词功能');
+      return;
+    }
+    const text = generateAdvisorPrompt(gameState);
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('已一键复制 AI 军师提示词！可直接粘贴给 ChatGPT / Claude / Gemini / DeepSeek');
+    } catch {
+      setShowPromptModal(true);
+    }
+  };
+
+  const cycleCamera = () => {
+    const next = CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(cameraPreset) + 1) % CAMERA_CYCLE.length];
+    setCameraPreset(next);
+  };
+
+  const cycleTheme = () => {
+    const next = THEME_CYCLE[(THEME_CYCLE.indexOf(theme) + 1) % THEME_CYCLE.length];
+    setTheme(next);
+  };
+
+  const cycleAO = () => {
+    const next = AO_CYCLE[(AO_CYCLE.indexOf(aoQuality) + 1) % AO_CYCLE.length];
+    setAoQuality(next);
+    showToast(
+      next === 'high'
+        ? '环境光遮蔽：高（GTAO + 接触阴影）'
+        : next === 'medium'
+          ? '环境光遮蔽：标准（性能均衡）'
+          : '环境光遮蔽：已关闭'
+    );
+  };
+
+  let activeFocusKind = hoveredTileKind;
+  if (activeFocusKind === null && selectedTileId !== null && me?.hand) {
+    activeFocusKind = me.hand.find((t) => t.id === selectedTileId)?.kind ?? null;
+  }
+
+  const getSeatByRel = (rel: number): PlayerView | null => {
+    const base = mySeat ?? 0;
+    return gameState.players[(base + rel) % 4] ?? null;
+  };
+
+  const renderSeatBadge = (p: PlayerView | null, posClass: string) => {
+    if (!p) return null;
+    const isSelf = mySeat !== null && p.seat === mySeat;
+    const isActiveTurn =
+      (gameState.phase === 'playing_turn' || gameState.phase === 'waiting_claims') &&
+      gameState.currentTurnSeat === p.seat;
+    const isDealer = gameState.dealerSeat === p.seat;
+
+    return (
+      <div
+        className={`fixed z-20 ${posClass} px-3 py-2 rounded-2xl transition-all duration-300 ${
+          isActiveTurn
+            ? 'ms-card-active ring-2 ring-[#f3cf77]/55 shadow-[0_0_24px_rgba(232,188,92,0.35)]'
+            : 'ms-panel-soft'
+        }`}
+      >
+        <div className="flex items-center gap-2.5">
+          {/* 雀魂风镀金肖像徽章 */}
+          <div
+            onClick={() => isSelf && avatarInputRef.current?.click()}
+            title={isSelf ? '点击更换你的头像' : p.name}
+            className={`relative w-12 h-12 rounded-xl shrink-0 ${
+              isSelf ? 'cursor-pointer group' : ''
+            }`}
+          >
+            <div
+              className={`w-full h-full rounded-xl overflow-hidden flex items-center justify-center font-bold text-sm border-2 ${
+                isActiveTurn
+                  ? 'border-[#fae2a3] shadow-[0_0_14px_rgba(245,205,112,0.55)]'
+                  : isDealer
+                    ? 'border-[#e5bd67]'
+                    : 'border-[#c9a152]/55'
+              } ${
+                p.avatar
+                  ? 'bg-[#081329]'
+                  : p.isBot
+                    ? 'bg-gradient-to-br from-[#233d73] to-[#0c1a38] text-[#a3c7ff]'
+                    : 'bg-gradient-to-br from-[#274884] to-[#0e1f42] text-[#fae2a3]'
+              }`}
+            >
+              {p.avatar ? (
+                <img src={p.avatar} alt={p.name} className="w-full h-full object-cover" />
+              ) : p.isBot ? (
+                <Bot className="w-5 h-5" />
+              ) : (
+                <span className="text-base">{p.name.slice(0, 1)}</span>
+              )}
+            </div>
+
+            {/* 门风金边角标 */}
+            <span
+              className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-md text-[10px] font-black flex items-center justify-center shadow border ${
+                isDealer
+                  ? 'bg-gradient-to-b from-[#dc2626] to-[#991b1b] text-[#fff4d4] border-[#f5d07a]'
+                  : 'bg-[#0d1f42] text-[#f2cf7c] border-[#d4a955]/70'
+              }`}
+              style={{ fontFamily: '"KaiTi", "STKaiti", serif' }}
+            >
+              {WIND_NAMES[p.seatWind]}
+            </span>
+
+            {isSelf && (
+              <div className="absolute inset-0 rounded-xl bg-[#050d1e]/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                <Upload className="w-4 h-4 text-[#fae2a3]" />
+              </div>
+            )}
+          </div>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-1 text-xs font-bold text-[#fff7e2]">
+              <span className="truncate max-w-[86px]">{p.name}</span>
+              {isDealer && (
+                <span className="px-1 py-0.2 rounded bg-red-700/90 border border-[#f5d07a]/60 text-[9px] text-[#fff4d4] font-black">
+                  庄
+                </span>
+              )}
+              {p.isHost && !isDealer && <Crown className="w-3 h-3 text-[#f5cf72] shrink-0" />}
+              {p.isBot && <Bot className="w-3 h-3 text-[#8bb6f7] shrink-0" />}
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] mt-0.5">
+              <span className="font-mono font-extrabold text-[#f5d588]">{p.score} 分</span>
+              {p.flowers.length > 0 && (
+                <span className="text-rose-300 text-[10px] font-semibold">
+                  花×{p.flowers.length}
+                </span>
+              )}
+              {p.autoPlay && (
+                <span className="px-1.5 rounded bg-[#d9a84e]/25 border border-[#e5c176]/40 text-[#fae2a3] text-[10px]">
+                  托管
+                </span>
+              )}
+              {!p.connected && !p.isBot && (
+                <span className="px-1.5 rounded bg-rose-900/70 border border-rose-400/40 text-rose-200 text-[10px]">
+                  离线
+                </span>
+              )}
+            </div>
+          </div>
+
+          {isActiveTurn && remainingSec !== null && (
+            <div
+              className={`ml-1 w-8 h-8 rounded-full flex items-center justify-center text-xs font-black border-2 ${
+                remainingSec <= 5
+                  ? 'bg-rose-950/90 border-rose-400 text-rose-200 animate-pulse'
+                  : 'bg-[#0b1b3a] border-[#f2cb74] text-[#fae2a3] shadow-[0_0_10px_rgba(242,203,116,0.4)]'
+              }`}
+            >
+              {remainingSec}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const tenpaiMap = new Map(
+    (analysis?.discardTenpaiOptions ?? []).map((o) => [o.discardKind, o])
+  );
+
+  return (
+    <>
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleAvatarUpload}
+        className="hidden"
+      />
+
+      {/* 雀魂风顶部皇家蓝金工具栏 */}
+      <div className="fixed top-0 inset-x-0 z-30 px-3 py-2 flex items-center justify-between gap-2 bg-gradient-to-b from-[#071228]/95 via-[#091733]/80 to-transparent border-b border-[#d4a955]/20 pointer-events-none">
+        {/* Left: Match Status Pill */}
+        <div className="flex items-center gap-2 pointer-events-auto">
+          {isPlaying && (
+            <div className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl ms-panel-soft text-xs">
+              <span
+                className="font-black text-sm ms-title-gold"
+                style={{ fontFamily: '"KaiTi", "STKaiti", serif' }}
+              >
+                {WIND_NAMES[gameState.prevalentWind]}风圈
+              </span>
+              <span className="text-[#d4a955]/45">◆</span>
+              <span className="text-[#f3e7ca] font-semibold">
+                第 {gameState.roundNumber}/{gameState.totalRounds} 盘
+              </span>
+              <span className="text-[#d4a955]/45">|</span>
+              <span className="text-[#fae2a3] font-bold">余牌 {gameState.wallRemaining}</span>
+              <span className="hidden lg:inline text-[#d4a955]/45">|</span>
+              <span className="hidden lg:inline text-[11px] text-[#9bb6de]">
+                {gameState.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} · 8番起和(含花)
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Beginner Helpers, Style Switcher & Controls */}
+        <div className="flex items-center gap-1.5 flex-wrap justify-end pointer-events-auto">
+          {gameState.gmMode && (
+            <button
+              onClick={() => setShowGmModal(true)}
+              title="GM 动画与结算调试台"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-b from-rose-600 to-rose-900 hover:brightness-110 border border-[#fae2a3]/80 text-[#fff6e0] text-xs font-black shadow-lg"
+            >
+              <Wrench className="w-3.5 h-3.5 text-[#fae2a3]" />
+              <span>GM 调试</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => setShowFanCatalog(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-bold"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#f2cb74]" />
+            <span>81番图鉴</span>
+          </button>
+
+          {isPlaying && mySeat !== null && (
+            <>
+              {gameState.config.enableRecommender && (
+                <button
+                  onClick={() => setShowRecommender(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-bold"
+                >
+                  <Compass className="w-3.5 h-3.5 text-[#6ee7b7]" />
+                  <span>牌型推荐</span>
+                </button>
+              )}
+
+              {gameState.config.enableAdvisorPrompt && (
+                <div className="inline-flex rounded-xl overflow-hidden border border-[#d8b162]/45 shadow-md">
+                  <button
+                    onClick={handleQuickCopyPrompt}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#152d5c]/92 hover:bg-[#1e3f7d] text-[#f3e6c8] text-xs font-bold transition-colors"
+                    title="一键复制给 ChatGPT / Claude / Gemini / DeepSeek"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-[#7dd3fc]" />
+                    <span>复制AI军师</span>
+                  </button>
+                  <button
+                    onClick={() => setShowPromptModal(true)}
+                    className="px-2 py-1.5 bg-[#0e2044]/95 hover:bg-[#1a376e] border-l border-[#d8b162]/30 text-[#f2cb74]"
+                    title="预览提示词内容"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <button
+                onClick={() => toggleAutoPlay()}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold ${
+                  me?.autoPlay ? 'ms-btn-gold' : 'ms-btn-navy'
+                }`}
+              >
+                {me?.autoPlay ? (
+                  <PauseCircle className="w-3.5 h-3.5" />
+                ) : (
+                  <PlayCircle className="w-3.5 h-3.5 text-[#f2cb74]" />
+                )}
+                <span>{me?.autoPlay ? '取消托管' : '托管'}</span>
+              </button>
+            </>
+          )}
+
+          {/* Personal Tile Style Dropdown */}
+          <div className="relative">
+            <button
+              onClick={() => setShowTileThemeMenu((v) => !v)}
+              title="我的麻将风格与原版牌背调色（全桌可见）"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-bold"
+            >
+              <span
+                className="w-3 h-3 rounded-full border border-[#fff4d4]/70"
+                style={{
+                  background:
+                    tileTheme === 'classic' ? customBackColor : activeTileThemeMeta.swatch,
+                }}
+              />
+              <Sparkles className="w-3 h-3 text-[#f2cb74] hidden sm:inline" />
+              <span>{tileTheme === 'classic' ? '原版' : activeTileThemeMeta.shortName}</span>
+            </button>
+
+            {showTileThemeMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowTileThemeMenu(false)}
+                />
+                <div className="absolute right-0 mt-2 w-72 p-2.5 rounded-2xl ms-panel z-50 space-y-1.5">
+                  <div className="px-2 py-0.5 flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[#f3d68f]">我的麻将风格</span>
+                    <span className="text-[10px] text-[#8bc2ff]">全桌可见 · 仅换自己</span>
+                  </div>
+                  {TILE_THEMES.map((t) => {
+                    const active = tileTheme === t.id;
+                    const swatchBg =
+                      t.id === 'classic'
+                        ? `linear-gradient(135deg, ${customBackColor} 55%, ${t.swatchSecondary} 55%)`
+                        : `linear-gradient(135deg, ${t.swatch} 50%, ${t.swatchSecondary} 50%)`;
+                    return (
+                      <button
+                        key={t.id}
+                        onClick={() => {
+                          setTileTheme(t.id);
+                          if (t.id !== 'classic') setShowTileThemeMenu(false);
+                          showToast(`已切换我的麻将风格：${t.name}`);
+                        }}
+                        className={`w-full p-2 rounded-xl text-left flex items-start gap-2.5 transition-colors ${
+                          active
+                            ? 'bg-[#1e3f7d]/90 border border-[#f2cb74]/80'
+                            : 'hover:bg-[#132954]/80 border border-transparent'
+                        }`}
+                      >
+                        <span
+                          className="w-5 h-5 mt-0.5 rounded-full shrink-0 border border-white/50 shadow"
+                          style={{ background: swatchBg }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#fff6e0]">
+                            {t.id === 'classic' ? '原版（经典国风 · 可调牌背色）' : t.name}
+                          </div>
+                          <div className="text-[10px] text-[#9cb7de] leading-snug mt-0.5">
+                            {t.description}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {tileTheme === 'classic' && (
+                    <div className="mt-1.5 pt-2.5 px-2 pb-1 border-t border-[#d4a955]/25 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-[#f3dfb0]">
+                          原版牌背调色盘
+                        </span>
+                        <label className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#081329] hover:bg-[#10244a] border border-[#d4a955]/40 cursor-pointer text-[10px] text-[#f3e6c8]">
+                          <input
+                            type="color"
+                            value={customBackColor}
+                            onChange={(e) => setCustomBackColor(e.target.value)}
+                            className="w-3.5 h-3.5 cursor-pointer bg-transparent border-0 p-0"
+                          />
+                          <span className="font-mono uppercase">{customBackColor}</span>
+                        </label>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        {CLASSIC_BACK_PRESETS.map((preset) => {
+                          const isSel =
+                            customBackColor.toLowerCase() === preset.hex.toLowerCase();
+                          return (
+                            <button
+                              key={preset.hex}
+                              type="button"
+                              title={preset.name}
+                              onClick={() => setCustomBackColor(preset.hex)}
+                              className={`w-6 h-6 rounded-full border transition-transform ${
+                                isSel
+                                  ? 'border-[#fff7dd] scale-110 ring-2 ring-[#f2cb74]'
+                                  : 'border-white/30 hover:scale-110'
+                              }`}
+                              style={{ backgroundColor: preset.hex }}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          <button
+            onClick={cycleCamera}
+            title="切换 3D 视角"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-semibold"
+          >
+            <Camera className="w-3.5 h-3.5 text-[#f2cb74]" />
+            <span className="hidden xl:inline">{CAMERA_LABELS[cameraPreset]}</span>
+          </button>
+
+          <button
+            onClick={cycleTheme}
+            title="切换牌桌绒布主题"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-semibold"
+          >
+            <Palette className="w-3.5 h-3.5 text-[#f2cb74]" />
+            <span className="hidden xl:inline">{THEME_LABELS[theme]}</span>
+          </button>
+
+          <button
+            onClick={cycleAO}
+            title="切换环境光遮蔽（GTAO + 桌面接触阴影）"
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold ${
+              aoQuality === 'off' ? 'ms-btn-navy opacity-75' : 'ms-btn-navy'
+            }`}
+          >
+            <Contrast
+              className={`w-3.5 h-3.5 ${
+                aoQuality === 'off' ? 'text-slate-400' : 'text-[#f2cb74]'
+              }`}
+            />
+            <span className="hidden xl:inline">{AO_LABELS[aoQuality]}</span>
+          </button>
+
+          <div className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-xl ms-panel-soft">
+            <button
+              onClick={() => setMuted(!muted)}
+              className="text-[#f2cb74] hover:text-[#fff4d4]"
+              title={muted ? '取消静音' : '静音'}
+            >
+              {muted ? (
+                <VolumeX className="w-4 h-4 text-rose-400" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-[#f2cb74]" />
+              )}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted ? 0 : volume}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (muted && v > 0) setMuted(false);
+                setVolume(v);
+              }}
+              className="w-12 accent-[#e5bd66] cursor-pointer hidden sm:block"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 4 Player Seat Nameplates */}
+      {isPlaying && (
+        <>
+          {renderSeatBadge(getSeatByRel(0), 'left-3 bottom-3')}
+          {renderSeatBadge(
+            getSeatByRel(1),
+            showLivePanel
+              ? 'right-[19.25rem] top-1/2 -translate-y-1/2'
+              : 'right-3 top-1/2 -translate-y-1/2'
+          )}
+          {renderSeatBadge(getSeatByRel(2), 'left-1/2 -translate-x-1/2 top-14')}
+          {renderSeatBadge(getSeatByRel(3), 'left-3 top-1/2 -translate-y-1/2')}
+        </>
+      )}
+
+      {/* Projected 3D Hand "听" Badges */}
+      {isPlaying && gameState.availableActions.canDiscard && tenpaiMap.size > 0 && (
+        <div className="fixed inset-0 z-10 pointer-events-none">
+          {handScreenPositions.map((pos) => {
+            const opt = tenpaiMap.get(pos.tileKind);
+            if (!opt) return null;
+            return (
+              <div
+                key={pos.tileId}
+                style={{ left: pos.x, top: pos.y }}
+                className={`absolute -translate-x-1/2 -translate-y-full px-2 py-0.5 rounded-md text-[10px] font-black shadow-lg border ${
+                  opt.hasValid8FanWait
+                    ? 'bg-gradient-to-b from-[#fae2a3] to-[#cf9638] text-[#1c1205] border-[#fff6db]'
+                    : 'bg-[#12254a]/95 text-[#f2cb74] border-[#d4a955]/70'
+                }`}
+              >
+                {opt.hasValid8FanWait ? '听' : '不足8番'}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Turn hint & Same-Tile Counter Pill */}
+      {isPlaying && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 pointer-events-none">
+          {gameState.availableActions.canDiscard && (
+            <div className="px-4 py-1.5 rounded-full ms-panel-soft text-[#fae2a3] text-xs font-semibold">
+              ◆ 轮到你出牌：单击选中，再次点击 / 双击 / 向上拖拽即可打出
+            </div>
+          )}
+          {activeFocusKind !== null && activeFocusKind >= 0 && activeFocusKind < 34 && (
+            <div className="px-3.5 py-1.5 rounded-full ms-card-active text-[#f8f1e0] text-xs font-semibold">
+              同牌高亮：<strong className="text-[#fae2a3]">{tileKindToZh(activeFocusKind)}</strong>
+              （已现 {visibleCounts[activeFocusKind] ?? 0} / 4 张）
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Auto-Play Active Overlay Banner */}
+      {isPlaying && me?.autoPlay && (
+        <div className="fixed top-28 left-1/2 -translate-x-1/2 z-25 px-4 py-1.5 rounded-full ms-card-active text-[#fae2a3] text-xs font-bold flex items-center gap-2">
+          <span>◆ 已开启自动托管（自动摸切 · 有合法胡牌将自动胡牌）</span>
+          <button
+            onClick={() => toggleAutoPlay(false)}
+            className="underline text-[#fff7dd] hover:text-white"
+          >
+            点击取消
+          </button>
+        </div>
+      )}
+
+      {/* AAA Calligraphic Action Callout VFX */}
+      {actionBanner && <ActionCallout banner={actionBanner} />}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl ms-card-active text-[#fae6b0] text-xs font-bold shadow-2xl">
+          ◆ {toast}
+        </div>
+      )}
+    </>
+  );
+};
