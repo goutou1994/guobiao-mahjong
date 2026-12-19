@@ -401,6 +401,67 @@ io.on('connection', (socket) => {
     }
   );
 
+  socket.on(
+    'room:takeover_bot',
+    (payload: {
+      token: string;
+      name: string;
+      seat?: number;
+      avatar?: string | null;
+      tileTheme?: TileThemeId | null;
+      customBackColor?: string | null;
+    }) => {
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        typeof payload.token !== 'string' ||
+        payload.token.trim().length === 0 ||
+        payload.token.length > 128
+      ) {
+        socket.emit('room:error', '无效的会话标识。');
+        return;
+      }
+
+      const token = payload.token.trim();
+      const safeName = typeof payload.name === 'string' ? payload.name : '麻友';
+      const preferredSeat =
+        typeof payload.seat === 'number' && Number.isInteger(payload.seat)
+          ? payload.seat
+          : undefined;
+
+      const res = engine.takeOverBotSeat(
+        token,
+        safeName || '麻友',
+        preferredSeat,
+        payload.avatar,
+        payload.tileTheme,
+        payload.customBackColor
+      );
+      if (!res.ok) {
+        socket.emit('room:error', res.error ?? '顶替 AI 入座失败。');
+        return;
+      }
+
+      clearOfflineTimer(token);
+      for (const [sid, t] of socketToToken.entries()) {
+        if (t === token && sid !== socket.id) {
+          socketToToken.delete(sid);
+          io.sockets.sockets
+            .get(sid)
+            ?.emit('room:error', '你的账号已在其他窗口重连，当前页面已切换为观战模式。');
+        }
+      }
+
+      socketToToken.set(socket.id, token);
+      if (res.replacedBotName) {
+        console.log(
+          `[mahjong] 观战玩家「${safeName.trim() || '麻友'}」顶替了座位 ${(res.seat ?? 0) + 1} 的 ${res.replacedBotName}`
+        );
+      }
+      broadcastState();
+    }
+  );
+
   socket.on('room:update_avatar', (payload: { avatar: string | null }) => {
     const token = socketToToken.get(socket.id);
     if (!token) return;

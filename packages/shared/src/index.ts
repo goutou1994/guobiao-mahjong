@@ -7,3 +7,4 @@ export * from './shanten.js';
 export * from './analyzer.js';
 export * from './promptGenerator.js';
 export * from './botAI.js';
+export * from './gameEngine.js';

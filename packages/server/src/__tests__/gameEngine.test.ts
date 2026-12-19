@@ -583,4 +583,94 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(engine.players[1]?.isHost).toBe(true);
     expect(engine.players[0]?.isHost).toBe(false);
   });
+
+  it('allows host to abort an active match mid-game back to lobby while blocking non-hosts', () => {
+    const engine = new MahjongGameEngine({ enableFlowers: false });
+    expect(engine.joinHuman('host1', '房主').ok).toBe(true);
+    expect(engine.joinHuman('guest1', '嘉宾').ok).toBe(true);
+    expect(engine.addBot('host1').ok).toBe(true);
+    expect(engine.addBot('host1').ok).toBe(true);
+    expect(engine.startMatch('host1').ok).toBe(true);
+    expect(engine.phase).toBe('playing_turn');
+
+    // Non-host cannot abort match
+    expect(engine.returnToLobby('guest1').ok).toBe(false);
+    expect(engine.phase).toBe('playing_turn');
+
+    // Host aborts mid-game cleanly back to lobby
+    expect(engine.returnToLobby('host1').ok).toBe(true);
+    expect(engine.phase).toBe('lobby');
+    expect(engine.turnDeadline).toBeNull();
+    expect(engine.getPendingAutomatedSeats()).toEqual([]);
+    for (const p of engine.players) {
+      expect(p?.hand).toEqual([]);
+      expect(p?.melds).toEqual([]);
+      expect(p?.discards).toEqual([]);
+    }
+  });
+
+  it('allows a spectator to take over an AI bot seat mid-match while preserving hand, score, and turn control', () => {
+    const engine = new MahjongGameEngine({ enableFlowers: false, turnTimeoutSec: 30, claimTimeoutSec: 15 });
+    expect(engine.joinHuman('host1', '房主').ok).toBe(true);
+    expect(engine.addBot('host1').ok).toBe(true);
+    expect(engine.addBot('host1').ok).toBe(true);
+    expect(engine.addBot('host1').ok).toBe(true);
+
+    // Reject takeover while still in lobby
+    expect(engine.takeOverBotSeat('spec1', '新朋友').ok).toBe(false);
+
+    expect(engine.startMatch('host1').ok).toBe(true);
+    expect(engine.phase).toBe('playing_turn');
+
+    // Snapshot seat 2's hand and score before takeover
+    engine.players[2]!.score = 24;
+    const prevHandIds = engine.players[2]!.hand.map((t) => t.id);
+
+    // Reject taking over seat 0 (human host)
+    expect(engine.takeOverBotSeat('spec1', '新朋友', 0).ok).toBe(false);
+
+    // Spectator takes over specific bot seat 2
+    const takeRes = engine.takeOverBotSeat('spec1', '新朋友', 2);
+    expect(takeRes.ok).toBe(true);
+    expect(takeRes.seat).toBe(2);
+    expect(engine.players[2]!.isBot).toBe(false);
+    expect(engine.players[2]!.token).toBe('spec1');
+    expect(engine.players[2]!.name).toBe('新朋友');
+    expect(engine.players[2]!.connected).toBe(true);
+    expect(engine.players[2]!.autoPlay).toBe(false);
+    expect(engine.players[2]!.score).toBe(24);
+    expect(engine.players[2]!.hand.map((t) => t.id)).toEqual(prevHandIds);
+
+    // Spectator view for seat 2 now sees its own hand!
+    const view2 = engine.getStateViewForSeat(2);
+    expect(view2.mySeat).toBe(2);
+    expect(view2.players[2]?.hand?.map((t) => t.id)).toEqual(prevHandIds);
+    expect(view2.players[0]?.hand).toBeUndefined();
+
+    // Another spectator takes over remaining bots with auto-selection until no bots left
+    expect(engine.takeOverBotSeat('spec2', '玩家B').seat).toBe(1);
+    expect(engine.takeOverBotSeat('spec3', '玩家C').seat).toBe(3);
+    expect(engine.takeOverBotSeat('spec4', '玩家D').ok).toBe(false);
+  });
+
+  it('keeps turnDeadline null (unlimited time) in offline-style 1-human + 3-bot matches when timers are 0', () => {
+    const engine = new MahjongGameEngine({
+      enableFlowers: false,
+      turnTimeoutSec: 0,
+      claimTimeoutSec: 0,
+    });
+    expect(engine.joinHuman('offline_me', '单机雀士').ok).toBe(true);
+    expect(engine.addBot('offline_me').ok).toBe(true);
+    expect(engine.addBot('offline_me').ok).toBe(true);
+    expect(engine.addBot('offline_me').ok).toBe(true);
+    expect(engine.startMatch('offline_me').ok).toBe(true);
+
+    expect(engine.phase).toBe('playing_turn');
+    expect(engine.turnDeadline).toBeNull();
+
+    // Even after discarding a tile, neither playing_turn nor waiting_claims has a deadline
+    const firstTileId = engine.players[0]!.hand[0].id;
+    expect(engine.handleAction(0, { type: 'discard', tileId: firstTileId }).ok).toBe(true);
+    expect(engine.turnDeadline).toBeNull();
+  });
 });

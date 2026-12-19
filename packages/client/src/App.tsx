@@ -14,6 +14,7 @@ import { GmDebugModal } from './components/GmDebugModal';
 
 export const App: React.FC = () => {
   const connect = useGameStore((s) => s.connect);
+  const startOfflineGame = useGameStore((s) => s.startOfflineGame);
   const gameState = useGameStore((s) => s.gameState);
   const connectError = useGameStore((s) => s.connectError);
   const grandWinCinema = useGameStore((s) => s.grandWinCinema);
@@ -33,23 +34,32 @@ export const App: React.FC = () => {
               {connectError ? '连接暂未就绪' : '正在连接国标麻将牌桌...'}
             </div>
             <p className="text-xs leading-relaxed text-[#b9d0ef]">
-              {connectError ?? '正在建立联机通道并同步房间状态，请稍候。'}
+              {connectError ?? '正在建立联机通道并同步房间状态，请稍候；或先进入离线单机大厅自行配置开局。'}
             </p>
-            <div className="pt-1 flex justify-center gap-2">
+            <div className="pt-1 flex flex-col gap-2">
               <button
                 type="button"
-                onClick={() => connect()}
-                className="px-4 py-1.5 rounded-lg ms-btn-gold text-xs font-extrabold"
+                onClick={() => startOfflineGame()}
+                className="w-full px-4 py-2 rounded-lg ms-btn-gold text-xs font-extrabold"
               >
-                重新连接
+                进入离线单机大厅（本地 3 AI · 出牌不限时）
               </button>
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="px-4 py-1.5 rounded-lg bg-[#12264d] hover:bg-[#1a366b] border border-[#d4a955]/35 text-xs text-[#f6dd9c] font-semibold"
-              >
-                刷新页面
-              </button>
+              <div className="flex justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => connect()}
+                  className="px-4 py-1.5 rounded-lg bg-[#12264d] hover:bg-[#1a366b] border border-[#d4a955]/35 text-xs text-[#f6dd9c] font-semibold"
+                >
+                  重新连接
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="px-4 py-1.5 rounded-lg bg-[#12264d] hover:bg-[#1a366b] border border-[#d4a955]/35 text-xs text-[#f6dd9c] font-semibold"
+                >
+                  刷新页面
+                </button>
+              </div>
             </div>
           </div>
         </div>

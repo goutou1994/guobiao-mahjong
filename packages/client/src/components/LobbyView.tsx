@@ -15,6 +15,7 @@ import {
   Trash2,
   Users,
   Wifi,
+  WifiOff,
   Wrench,
 } from 'lucide-react';
 import { WIND_NAMES, type MatchLength, type ScoringMode } from '@mahjong/shared';
@@ -26,6 +27,9 @@ import { TileMini } from './TileMini';
 export const LobbyView: React.FC = () => {
   const gameState = useGameStore((s) => s.gameState);
   const connected = useGameStore((s) => s.connected);
+  const offlineMode = useGameStore((s) => s.offlineMode);
+  const startOfflineGame = useGameStore((s) => s.startOfflineGame);
+  const exitOfflineMode = useGameStore((s) => s.exitOfflineMode);
   const playerName = useGameStore((s) => s.playerName);
   const playerAvatar = useGameStore((s) => s.playerAvatar);
   const setPlayerAvatar = useGameStore((s) => s.setPlayerAvatar);
@@ -152,8 +156,8 @@ export const LobbyView: React.FC = () => {
               8 番起和（花牌不计起和）· 完整 81 番实时算番 · 5 套全量定制麻将风格 · 自定义头像联机
             </p>
           </div>
-          <div className="flex items-center gap-2 text-xs">
-            {gameState.gmMode && (
+          <div className="flex items-center gap-2 text-xs flex-wrap">
+            {gameState.gmMode && !offlineMode && (
               <button
                 onClick={() => setShowGmModal(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-b from-rose-600 to-rose-900 hover:brightness-110 border border-[#fae2a3]/80 text-[#fff6e0] font-black shadow"
@@ -162,16 +166,44 @@ export const LobbyView: React.FC = () => {
                 <span>GM 调试台</span>
               </button>
             )}
-            <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-semibold ${
-                connected
-                  ? 'border-[#e5c176]/45 bg-[#16305c]/80 text-[#fae2a6]'
-                  : 'border-rose-400/50 bg-rose-950/60 text-rose-200'
-              }`}
-            >
-              <Wifi className="w-3.5 h-3.5" />
-              {connected ? '对局殿堂已连接' : '重连中...'}
-            </span>
+            {offlineMode ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-emerald-400/50 bg-emerald-950/70 text-emerald-200 font-semibold">
+                  <WifiOff className="w-3.5 h-3.5" />
+                  离线单机 · 出牌不限时
+                </span>
+                <button
+                  type="button"
+                  onClick={exitOfflineMode}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#12264d] hover:bg-[#1a366b] border border-[#d4a955]/45 text-[#fae2a6] font-semibold transition-colors"
+                >
+                  <Wifi className="w-3.5 h-3.5" />
+                  <span>返回联机大厅</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => startOfflineGame(nameInput)}
+                  title="无需联网，进入本地离线单机开房界面（3 AI · 无倒计时限制）"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950/80 hover:bg-emerald-900/90 border border-emerald-400/55 text-emerald-100 font-bold transition-colors"
+                >
+                  <WifiOff className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>离线单机模式</span>
+                </button>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-semibold ${
+                    connected
+                      ? 'border-[#e5c176]/45 bg-[#16305c]/80 text-[#fae2a6]'
+                      : 'border-rose-400/50 bg-rose-950/60 text-rose-200'
+                  }`}
+                >
+                  <Wifi className="w-3.5 h-3.5" />
+                  {connected ? '对局殿堂已连接' : '重连中...'}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -260,7 +292,7 @@ export const LobbyView: React.FC = () => {
                   <Users className="w-4 h-4 text-[#e5c176]" />
                   <span>牌桌席位 ({seatedCount} / 4)</span>
                 </div>
-                {isHost && seatedCount < 4 && (
+                {isHost && !offlineMode && seatedCount < 4 && (
                   <button
                     onClick={addBot}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ms-btn-navy text-xs font-bold"
@@ -351,7 +383,7 @@ export const LobbyView: React.FC = () => {
                         </div>
                       </div>
 
-                      {isHost && p?.isBot && (
+                      {isHost && !offlineMode && p?.isBot && (
                         <button
                           onClick={() => removeBot(seatIdx)}
                           title="移除机器人"
@@ -474,8 +506,15 @@ export const LobbyView: React.FC = () => {
               )}
             </div>
 
-            {/* Invite Gate Box (when --invite enabled) OR LAN Invite Box */}
-            {inviteGate?.enabled ? (
+            {/* Invite Gate Box / LAN Invite Box (hidden in Offline Mode) */}
+            {offlineMode ? (
+              <div className="px-3.5 py-2.5 rounded-xl bg-emerald-950/45 border border-emerald-400/35 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100">
+                <div className="flex items-center gap-2">
+                  <WifiOff className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <span>当前为本地离线单机大厅：已自动补齐 3 位 AI，可自由配置规则后开局，出牌与响应均不限时。</span>
+                </div>
+              </div>
+            ) : inviteGate?.enabled ? (
               <div className="px-3.5 py-3 rounded-xl bg-[#071124]/90 border border-[#e5c176]/40 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-[#fae09e]">
@@ -674,36 +713,44 @@ export const LobbyView: React.FC = () => {
                 <div>
                   <label className="block text-[11px] text-[#9cb7de] mb-1">出牌倒计时</label>
                   <select
-                    disabled={!isHost}
-                    value={cfg.turnTimeoutSec}
+                    disabled={!isHost || offlineMode}
+                    value={offlineMode ? 0 : cfg.turnTimeoutSec}
                     onChange={(e) => updateConfig({ turnTimeoutSec: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#071126] border border-[#d4a955]/35 text-xs text-[#f6ebd0] focus:outline-none focus:border-[#f2cb74]"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#071126] border border-[#d4a955]/35 text-xs text-[#f6ebd0] focus:outline-none focus:border-[#f2cb74] disabled:opacity-70"
                   >
-                    <option value={15}>15 秒</option>
-                    <option value={30}>30 秒</option>
-                    <option value={60}>60 秒</option>
-                    <option value={0}>不限时</option>
+                    {!offlineMode && (
+                      <>
+                        <option value={15}>15 秒</option>
+                        <option value={30}>30 秒</option>
+                        <option value={60}>60 秒</option>
+                      </>
+                    )}
+                    <option value={0}>{offlineMode ? '不限时（离线模式）' : '不限时'}</option>
                   </select>
                 </div>
                 <div>
                   <label className="block text-[11px] text-[#9cb7de] mb-1">吃碰杠胡响应</label>
                   <select
-                    disabled={!isHost}
-                    value={cfg.claimTimeoutSec}
+                    disabled={!isHost || offlineMode}
+                    value={offlineMode ? 0 : cfg.claimTimeoutSec}
                     onChange={(e) => updateConfig({ claimTimeoutSec: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#071126] border border-[#d4a955]/35 text-xs text-[#f6ebd0] focus:outline-none focus:border-[#f2cb74]"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#071126] border border-[#d4a955]/35 text-xs text-[#f6ebd0] focus:outline-none focus:border-[#f2cb74] disabled:opacity-70"
                   >
-                    <option value={10}>10 秒</option>
-                    <option value={15}>15 秒</option>
-                    <option value={30}>30 秒</option>
-                    <option value={0}>不限时</option>
+                    {!offlineMode && (
+                      <>
+                        <option value={10}>10 秒</option>
+                        <option value={15}>15 秒</option>
+                        <option value={30}>30 秒</option>
+                      </>
+                    )}
+                    <option value={0}>{offlineMode ? '不限时（离线模式）' : '不限时'}</option>
                   </select>
                 </div>
               </div>
             </div>
 
             {/* Start button */}
-            <div className="pt-2">
+            <div className="pt-2 space-y-2">
               {isHost ? (
                 <button
                   disabled={seatedCount < 4}
@@ -716,13 +763,26 @@ export const LobbyView: React.FC = () => {
                 >
                   <Play className="w-4 h-4 fill-current" />
                   {seatedCount === 4
-                    ? '开启国标对局'
+                    ? offlineMode
+                      ? '开启离线人机对局'
+                      : '开启国标对局'
                     : `还差 ${4 - seatedCount} 位雀士（可添加 AI 补位）`}
                 </button>
               ) : (
                 <div className="w-full py-2.5 rounded-xl bg-[#071226]/90 border border-[#d4a955]/30 text-center text-xs text-[#9cb7de]">
                   {mySeat === null ? '请先输入昵称入座牌桌' : '等待房主开启对局...'}
                 </div>
+              )}
+
+              {!offlineMode && (
+                <button
+                  type="button"
+                  onClick={() => startOfflineGame(nameInput)}
+                  className="w-full py-2 rounded-xl bg-emerald-950/75 hover:bg-emerald-900/85 border border-emerald-400/45 text-emerald-100 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <WifiOff className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>进入离线单机大厅（本地 3 AI · 无计时限制）</span>
+                </button>
               )}
             </div>
           </div>

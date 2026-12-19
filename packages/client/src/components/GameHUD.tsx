@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Bot,
   Camera,
@@ -8,13 +9,16 @@ import {
   Copy,
   Crown,
   Eye,
+  LogOut,
   Palette,
   PauseCircle,
   PlayCircle,
   Sparkles,
   Upload,
+  UserPlus,
   Volume2,
   VolumeX,
+  WifiOff,
   Wrench,
 } from 'lucide-react';
 import {
@@ -58,6 +62,8 @@ const AO_LABELS: Record<AOQuality, string> = {
 
 export const GameHUD: React.FC = () => {
   const gameState = useGameStore((s) => s.gameState);
+  const offlineMode = useGameStore((s) => s.offlineMode);
+  const playerName = useGameStore((s) => s.playerName);
   const cameraPreset = useGameStore((s) => s.cameraPreset);
   const setCameraPreset = useGameStore((s) => s.setCameraPreset);
   const theme = useGameStore((s) => s.theme);
@@ -74,6 +80,10 @@ export const GameHUD: React.FC = () => {
   const volume = useGameStore((s) => s.volume);
   const setVolume = useGameStore((s) => s.setVolume);
   const toggleAutoPlay = useGameStore((s) => s.toggleAutoPlay);
+  const returnLobby = useGameStore((s) => s.returnLobby);
+  const takeOverBot = useGameStore((s) => s.takeOverBot);
+  const startOfflineGame = useGameStore((s) => s.startOfflineGame);
+  const exitOfflineMode = useGameStore((s) => s.exitOfflineMode);
 
   const showLivePanel = useGameStore((s) => s.showLivePanel);
   const setShowFanCatalog = useGameStore((s) => s.setShowFanCatalog);
@@ -91,7 +101,21 @@ export const GameHUD: React.FC = () => {
   const { analysis, visibleCounts } = useHandAnalysis();
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
   const [showTileThemeMenu, setShowTileThemeMenu] = useState(false);
+  const [showEndMatchConfirm, setShowEndMatchConfirm] = useState(false);
+  const [spectatorName, setSpectatorName] = useState(
+    () => playerName || `牌友${Math.floor(Math.random() * 90 + 10)}`
+  );
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (playerName) setSpectatorName(playerName);
+  }, [playerName]);
+
+  useEffect(() => {
+    if (gameState?.phase === 'lobby') {
+      setShowEndMatchConfirm(false);
+    }
+  }, [gameState?.phase]);
 
   useEffect(() => {
     const deadline = gameState?.turnDeadline;
@@ -112,6 +136,8 @@ export const GameHUD: React.FC = () => {
   const isPlaying = gameState.phase !== 'lobby';
   const mySeat = gameState.mySeat;
   const me = mySeat !== null ? gameState.players[mySeat] : null;
+  const isHost = Boolean(me?.isHost);
+  const botSeats = gameState.players.filter((p): p is PlayerView => Boolean(p && p.isBot));
   const activeTileThemeMeta = TILE_THEME_MAP.get(tileTheme) ?? TILE_THEMES[0];
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -273,6 +299,18 @@ export const GameHUD: React.FC = () => {
             </div>
           </div>
 
+          {isPlaying && mySeat === null && !offlineMode && p.isBot && (
+            <button
+              type="button"
+              onClick={() => takeOverBot(p.seat, spectatorName)}
+              title={`顶替 ${p.name} 加入当前牌局`}
+              className="ml-1 px-2 py-1 rounded-lg ms-btn-gold text-[11px] font-extrabold flex items-center gap-1 shrink-0"
+            >
+              <UserPlus className="w-3 h-3" />
+              <span>顶替</span>
+            </button>
+          )}
+
           {isActiveTurn && remainingSec !== null && (
             <div
               className={`ml-1 w-8 h-8 rounded-full flex items-center justify-center text-xs font-black border-2 ${
@@ -325,6 +363,15 @@ export const GameHUD: React.FC = () => {
               <span className="hidden lg:inline text-[11px] text-[#9bb6de]">
                 {gameState.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} · 8番起和(不含花)
               </span>
+              {offlineMode && (
+                <>
+                  <span className="text-[#d4a955]/45">|</span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold">
+                    <WifiOff className="w-3 h-3" />
+                    离线单机 · 不限时
+                  </span>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -395,6 +442,17 @@ export const GameHUD: React.FC = () => {
                 )}
                 <span>{me?.autoPlay ? '取消托管' : '托管'}</span>
               </button>
+
+              {isHost && (
+                <button
+                  onClick={() => setShowEndMatchConfirm(true)}
+                  title="房主可随时中途结束对局并返回准备大厅"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-950/85 hover:bg-rose-900/90 border border-rose-400/55 text-rose-100 text-xs font-bold transition-colors shadow-md"
+                >
+                  <LogOut className="w-3.5 h-3.5 text-rose-300" />
+                  <span>结束对局</span>
+                </button>
+              )}
             </>
           )}
 
@@ -606,8 +664,8 @@ export const GameHUD: React.FC = () => {
         </div>
       )}
 
-      {/* Turn hint & Same-Tile Counter Pill */}
-      {isPlaying && (
+      {/* Turn hint & Same-Tile Counter Pill (or Spectator Takeover Bar) */}
+      {isPlaying && mySeat !== null && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 pointer-events-none">
           {gameState.availableActions.canDiscard && (
             <div className="px-4 py-1.5 rounded-full ms-panel-soft text-[#fae2a3] text-xs font-semibold">
@@ -620,6 +678,110 @@ export const GameHUD: React.FC = () => {
               （已现 {visibleCounts[activeFocusKind] ?? 0} / 4 张）
             </div>
           )}
+        </div>
+      )}
+
+      {/* Spectator Mode Bar + Take Over AI Seat */}
+      {isPlaying && mySeat === null && !offlineMode && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-25 max-w-[calc(100vw-1.5rem)] pointer-events-auto">
+          <div className="px-4 py-2.5 rounded-2xl ms-panel flex flex-wrap items-center justify-center gap-2.5 text-xs">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#152d5c] border border-[#e5c176]/50 text-[#fae2a3] font-bold">
+              <Eye className="w-3.5 h-3.5" />
+              观战模式
+            </span>
+            {botSeats.length > 0 ? (
+              <>
+                <input
+                  type="text"
+                  value={spectatorName}
+                  onChange={(e) => setSpectatorName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') takeOverBot(botSeats[0].seat, spectatorName);
+                  }}
+                  maxLength={14}
+                  placeholder="输入你的昵称"
+                  className="w-28 sm:w-32 px-2.5 py-1 rounded-lg bg-[#071126] border border-[#d4a955]/40 text-[#f8f1e0] text-xs placeholder:text-[#6e8ab5] focus:outline-none focus:border-[#f5d58c]"
+                />
+                <button
+                  type="button"
+                  onClick={() => takeOverBot(botSeats[0].seat, spectatorName)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg ms-btn-gold text-xs font-extrabold"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>顶替 AI 加入对局</span>
+                </button>
+                <span className="hidden md:inline text-[11px] text-[#9cb7de]">
+                  （也可点击任意 AI 头像旁的「顶替」指定座位）
+                </span>
+              </>
+            ) : (
+              <span className="text-[#b9d0ef]">
+                当前 4 位均为真人玩家，暂不可顶替入座
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => startOfflineGame(spectatorName)}
+              title="不影响当前联机房，进入本地离线单机开房大厅（3 AI · 无计时限制）"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/85 hover:bg-emerald-900/90 border border-emerald-400/50 text-emerald-100 text-xs font-bold transition-colors"
+            >
+              <WifiOff className="w-3.5 h-3.5 text-emerald-300" />
+              <span>进入离线单机大厅</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Host Mid-Game Abort Confirmation Dialog */}
+      {showEndMatchConfirm && isPlaying && isHost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040a18]/75 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl ms-panel p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-950/90 border border-rose-400/50 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-rose-300" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-black text-[#fff5dc]">确认中途结束对局？</h3>
+                <p className="text-xs leading-relaxed text-[#b9d0ef]">
+                  {offlineMode
+                    ? '当前离线对局进度将被终止并返回离线准备大厅，你可以修改规则重新开局或切回联机模式。'
+                    : '当前牌局进度将被立即终止，桌内所有玩家都将返回准备大厅，方便重新调整座位、增减 AI 或修改规则。'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              {offlineMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEndMatchConfirm(false);
+                    exitOfflineMode();
+                  }}
+                  className="mr-auto px-3 py-1.5 rounded-lg bg-[#102347] hover:bg-[#193568] border border-[#d4a955]/35 text-xs text-[#c7ddf8] font-semibold"
+                >
+                  退出离线返回联机
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowEndMatchConfirm(false)}
+                className="px-4 py-1.5 rounded-lg ms-btn-navy text-xs font-bold"
+              >
+                继续对局
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEndMatchConfirm(false);
+                  returnLobby();
+                }}
+                className="px-4 py-1.5 rounded-lg bg-gradient-to-b from-rose-600 to-rose-800 hover:brightness-110 border border-rose-300/70 text-white text-xs font-extrabold shadow-lg"
+              >
+                确认结束对局
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
