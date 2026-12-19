@@ -1710,6 +1710,28 @@ if ( uTableGroundAO > 0.001 ) {
     }
   }
 
+  public clearState(): void {
+    this.currentState = null;
+    this.openingCeremony = null;
+    this.pendingOpeningStart = false;
+    this.diceAnimUntil = 0;
+    this.lastAnimatedDiscardId = null;
+    this.pendingDropTileId = null;
+    this.lastEventSeq = 0;
+    this.lastEventTimestamp = 0;
+    this.dragTileId = null;
+    this.selectedTileId = null;
+    this.highlightedKind = null;
+    this.turnIndicators.forEach((bar) => {
+      const mat = bar.material as THREE.MeshStandardMaterial;
+      mat.color.setHex(0x1e293b);
+      mat.emissive.setHex(0x000000);
+    });
+    this.rebuildWall();
+    this.rebuildDynamicMeshes();
+    this.callbacks.onHandScreenPositions([]);
+  }
+
   public updateState(state: GameStateView): void {
     const prevEventSeq = this.lastEventSeq;
     const prevEventTimestamp = this.lastEventTimestamp;

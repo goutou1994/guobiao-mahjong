@@ -614,7 +614,7 @@ export const FAN_CATALOG: readonly FanDefinition[] = [
     description: '由 4 副刻子（或杠）加 1 对将牌组成。',
     example: ex('2m 2m 2m 5p 5p 5p 8s 8s 8s 5z 5z 5z 9m 9m'),
     excludes: [],
-    tip: '碰碰和 6 番 + 箭刻/花牌/断幺/混一色，极易凑够 8 番！',
+    tip: '碰碰和 6 番 + 箭刻/风刻/断幺/双暗刻/混一色，极易凑够 8 番起和！',
   },
   {
     id: 'hun_yi_se',
@@ -625,7 +625,7 @@ export const FAN_CATALOG: readonly FanDefinition[] = [
     description: '由同一种花色的序数牌与字牌共同组成。',
     example: ex('2m 3m 4m 5m 6m 7m 8m 8m 8m 5z 5z 5z 1z 1z'),
     excludes: ['que_yi_men'],
-    tip: '新手最稳的做牌路线：混一色(6) + 箭刻/风刻(2) 或花牌即满 8 番！',
+    tip: '新手最稳的做牌路线：混一色(6) + 箭刻/风刻/门清(2) 即满 8 番起和（花牌达 8 番后再加计）！',
   },
   {
     id: 'san_se_san_bu_gao',
@@ -636,7 +636,7 @@ export const FAN_CATALOG: readonly FanDefinition[] = [
     description: '三种花色依次递增 1 位的 3 副顺子（如 234万、345筒、456条）。',
     example: ex('2m 3m 4m 3p 4p 5p 4s 5s 6s 8p 8p 8p 5z 5z'),
     excludes: [],
-    tip: '极易隐蔽成型，搭配断幺/平和/花牌轻松破 8 番。',
+    tip: '极易隐蔽成型，搭配断幺/平和/门清轻松破 8 番起和。',
   },
   {
     id: 'wu_men_qi',

@@ -738,4 +738,49 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(engine.getPendingAutomatedSeats()).toEqual([]);
     expect(engine.getStateViewForSeat(3).availableActions.canDiscard).toBe(true);
   });
+
+  it('enforces flower exclusion from 8-fan minimum in engine self-hu and claim-hu, adding flower bonus only after >= 8 base fan', () => {
+    const engine = new MahjongGameEngine({ enableFlowers: true });
+    expect(engine.joinHuman('h1', '东').ok).toBe(true);
+    expect(engine.joinHuman('h2', '南').ok).toBe(true);
+    expect(engine.joinHuman('h3', '西').ok).toBe(true);
+    expect(engine.joinHuman('h4', '北').ok).toBe(true);
+    expect(engine.startMatch('h1').ok).toBe(true);
+
+    const makeTiles = (codes: string, startId: number) =>
+      parseTileCodes(codes).map((kind, i) => ({ id: startId + i, kind }));
+
+    // Seat 0: exact 6-fan 混一色 + 3 flowers -> 6 base fan < 8 (even with +1 自摸 = 7 < 8) => CANNOT self-hu
+    const p0 = engine.players[0]!;
+    p0.melds = [
+      { type: 'chi', tiles: makeTiles('1m 2m 3m', 500), tileKinds: parseTileCodes('1m 2m 3m') },
+      { type: 'pong', tiles: makeTiles('5m 5m 5m', 510), tileKinds: parseTileCodes('5m 5m 5m') },
+      { type: 'pong', tiles: makeTiles('8m 8m 8m', 520), tileKinds: parseTileCodes('8m 8m 8m') },
+    ];
+    p0.hand = makeTiles('2m 3m 2z 2z 4m', 530);
+    p0.drawnTileId = p0.hand[4].id;
+    p0.flowers = [
+      { id: 600, kind: 34 },
+      { id: 601, kind: 35 },
+      { id: 602, kind: 36 },
+    ];
+
+    const viewBlocked = engine.getStateViewForSeat(0);
+    expect(viewBlocked.availableActions.canSelfHu).toBe(false);
+    expect(engine.handleAction(0, { type: 'hu' }).ok).toBe(false);
+
+    // Upgrade 8m pong -> 5z (红中 箭刻 +2) => 混一色(6) + 箭刻(2) + 自摸(1) = 9 base fan + 3 flowers = 12 total fan!
+    p0.melds[2] = {
+      type: 'pong',
+      tiles: makeTiles('5z 5z 5z', 540),
+      tileKinds: parseTileCodes('5z 5z 5z'),
+    };
+    const viewAllowed = engine.getStateViewForSeat(0);
+    expect(viewAllowed.availableActions.canSelfHu).toBe(true);
+    expect(viewAllowed.availableActions.selfHuResult?.baseFan).toBe(9);
+    expect(viewAllowed.availableActions.selfHuResult?.flowerFan).toBe(3);
+    expect(viewAllowed.availableActions.selfHuResult?.totalFan).toBe(12);
+    expect(engine.handleAction(0, { type: 'hu' }).ok).toBe(true);
+    expect(engine.roundSettlement?.winners[0].fanResult.totalFan).toBe(12);
+  });
 });

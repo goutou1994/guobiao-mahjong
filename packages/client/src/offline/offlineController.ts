@@ -63,6 +63,7 @@ export class OfflineGameController {
   }
 
   public startImmediateMatch(): void {
+    if (this.disposed) return;
     const res = this.engine.startMatch(this.token);
     if (!res.ok) {
       this.onError(res.error ?? '启动离线对局失败。');

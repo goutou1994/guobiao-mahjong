@@ -119,4 +119,22 @@ describe('OfflineGameController', () => {
     expect(states.length).toBe(countAfterLobby);
     ctrl.dispose();
   });
+
+  it('updates offline player profile cleanly and ignores startImmediateMatch after dispose', () => {
+    const states: GameStateView[] = [];
+    const ctrl = createController((v) => states.push(v));
+    ctrl.enterLobby();
+
+    ctrl.updateProfile('自定义雀士', null, 'classic', '#1d6fa5');
+    const updated = states[states.length - 1];
+    expect(updated.players[0]?.name).toBe('自定义雀士');
+    expect(updated.players[0]?.customBackColor).toBe('#1d6fa5');
+    expect(updated.config.turnTimeoutSec).toBe(0);
+    expect(updated.config.claimTimeoutSec).toBe(0);
+
+    const countBeforeDispose = states.length;
+    ctrl.dispose();
+    ctrl.startImmediateMatch();
+    expect(states.length).toBe(countBeforeDispose);
+  });
 });

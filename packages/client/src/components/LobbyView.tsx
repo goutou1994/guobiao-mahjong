@@ -30,6 +30,7 @@ export const LobbyView: React.FC = () => {
   const offlineMode = useGameStore((s) => s.offlineMode);
   const startOfflineGame = useGameStore((s) => s.startOfflineGame);
   const exitOfflineMode = useGameStore((s) => s.exitOfflineMode);
+  const updateOfflineName = useGameStore((s) => s.updateOfflineName);
   const playerName = useGameStore((s) => s.playerName);
   const playerAvatar = useGameStore((s) => s.playerAvatar);
   const setPlayerAvatar = useGameStore((s) => s.setPlayerAvatar);
@@ -194,7 +195,7 @@ export const LobbyView: React.FC = () => {
               <>
                 <button
                   type="button"
-                  onClick={() => startOfflineGame(nameInput)}
+                  onClick={() => startOfflineGame(me?.name ?? nameInput)}
                   title="无需联网，进入本地离线单机开房界面（3 AI · 无倒计时限制）"
                   className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950/80 hover:bg-emerald-900/90 border border-emerald-400/55 text-emerald-100 font-bold transition-colors"
                 >
@@ -284,7 +285,7 @@ export const LobbyView: React.FC = () => {
                           onChange={(e) => setOfflineNameInput(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' && offlineNameInput.trim()) {
-                              joinRoom(offlineNameInput);
+                              updateOfflineName(offlineNameInput);
                               showToast('昵称已更新！');
                             }
                           }}
@@ -296,7 +297,7 @@ export const LobbyView: React.FC = () => {
                           type="button"
                           onClick={() => {
                             if (!offlineNameInput.trim()) return;
-                            joinRoom(offlineNameInput);
+                            updateOfflineName(offlineNameInput);
                             showToast('昵称已更新！');
                           }}
                           className="px-2.5 py-1 rounded-lg ms-btn-navy text-[11px] font-bold text-[#fae2a3]"

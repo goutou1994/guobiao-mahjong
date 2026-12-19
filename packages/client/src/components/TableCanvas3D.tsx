@@ -46,10 +46,13 @@ export const TableCanvas3D: React.FC = () => {
     };
   }, []);
 
-  // Push game state updates to 3D table
+  // Push game state updates to 3D table (and reset 3D scene cleanly when gameState becomes null)
   useEffect(() => {
-    if (gameState && tableRef.current) {
+    if (!tableRef.current) return;
+    if (gameState) {
       tableRef.current.updateState(gameState);
+    } else {
+      tableRef.current.clearState();
     }
   }, [gameState]);
 

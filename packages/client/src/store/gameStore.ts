@@ -50,6 +50,7 @@ export interface ActionBanner {
 
 const STORAGE_TOKEN_KEY = 'mcr_mahjong_token';
 const STORAGE_NAME_KEY = 'mcr_mahjong_name';
+const STORAGE_OFFLINE_NAME_KEY = 'mcr_mahjong_offline_name';
 const STORAGE_AVATAR_KEY = 'mcr_mahjong_avatar';
 const STORAGE_THEME_KEY = 'mcr_mahjong_theme';
 const STORAGE_TILE_THEME_KEY = 'mcr_mahjong_tile_theme';
@@ -124,6 +125,7 @@ interface GameStoreState {
   connect: () => void;
   startOfflineGame: (name?: string) => void;
   exitOfflineMode: () => void;
+  updateOfflineName: (name: string) => void;
   setPlayerName: (name: string) => void;
   setPlayerAvatar: (avatar: string | null) => void;
   joinRoom: (name?: string) => void;
@@ -205,6 +207,13 @@ function applyIncomingGameState(
       batch.length > 0 ? batch[batch.length - 1].seq : (state.lastEvent?.seq ?? 0);
     lastSoundDiscardId = state.lastDiscard?.tile.id ?? null;
   } else {
+    // Reset sequence cursor when returning to a fresh lobby or if the server restarted with lower seq
+    if (
+      (state.phase === 'lobby' && !state.lastEvent && batch.length === 0) ||
+      (batch.length > 0 && batch[batch.length - 1].seq < lastHandledSeq)
+    ) {
+      lastHandledSeq = 0;
+    }
     // Process all newly emitted events in this transition (so an_kong / ming_kong / add_kong / flower / discard
     // are never swallowed when immediately followed by a draw event!)
     const newEvents = batch.filter((ev) => ev.seq > lastHandledSeq);
@@ -398,8 +407,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
 
     socket.on('connect', () => {
-      set({ connected: true, lastError: null, connectError: null });
       if (get().offlineMode) return;
+      set({ connected: true, lastError: null, connectError: null });
       // Auto-rejoin if user had previously saved a name / active session
       const { token, playerName, playerAvatar, tileTheme, customBackColor } = get();
       if (playerName) {
@@ -414,6 +423,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
 
     socket.on('disconnect', () => {
+      if (get().offlineMode) return;
       set({ connected: false });
     });
 
@@ -452,9 +462,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   startOfflineGame: (nameArg) => {
     const { token, playerName, playerAvatar, tileTheme, customBackColor, gameState, socket } = get();
-    // Do not persist fallback offline name into localStorage/playerName, so returning to online
-    // mode will not falsely auto-join a seat for unseated/spectator users.
-    const finalName = (nameArg ?? playerName).trim() || '单机雀士';
+    // Do not persist fallback/offline name into online STORAGE_NAME_KEY/playerName, so returning to
+    // online mode will not falsely auto-join a seat for unseated/spectator users.
+    const savedOfflineName = localStorage.getItem(STORAGE_OFFLINE_NAME_KEY) || '';
+    const finalName = (nameArg ?? '').trim() || savedOfflineName.trim() || playerName.trim() || '单机雀士';
 
     if (offlineController) {
       offlineController.dispose();
@@ -485,7 +496,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       lastError: null,
       connectError: null,
       selectedTileId: null,
+      hoveredTileKind: null,
+      handScreenPositions: [],
       grandWinCinema: null,
+      gmPreviewSettlement: null,
+      gmPreviewPlayers: null,
       actionBanner: null,
       showRecommender: false,
       showPromptModal: false,
@@ -522,7 +537,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       offlineMode: false,
       gameState: null,
       selectedTileId: null,
+      hoveredTileKind: null,
+      handScreenPositions: [],
       grandWinCinema: null,
+      gmPreviewSettlement: null,
+      gmPreviewPlayers: null,
       actionBanner: null,
       showRecommender: false,
       showPromptModal: false,
@@ -536,6 +555,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     } else {
       get().connect();
     }
+  },
+
+  updateOfflineName: (nameArg) => {
+    const { offlineMode, playerAvatar, tileTheme, customBackColor } = get();
+    if (!offlineMode || !offlineController) return;
+    const finalName = nameArg.trim().slice(0, 14) || '单机雀士';
+    localStorage.setItem(STORAGE_OFFLINE_NAME_KEY, finalName);
+    offlineController.updateProfile(finalName, playerAvatar, tileTheme, customBackColor);
   },
 
   setPlayerName: (name) => {
@@ -559,13 +586,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   joinRoom: (nameArg) => {
     const { offlineMode, socket, token, playerName, playerAvatar, tileTheme, customBackColor } = get();
+    if (offlineMode) {
+      get().updateOfflineName(nameArg ?? '');
+      return;
+    }
     const finalName = (nameArg ?? playerName).trim() || '麻友';
     localStorage.setItem(STORAGE_NAME_KEY, finalName);
     set({ playerName: finalName });
-    if (offlineMode && offlineController) {
-      offlineController.updateProfile(finalName, playerAvatar, tileTheme, customBackColor);
-      return;
-    }
     socket?.emit('room:join', {
       token,
       name: finalName,

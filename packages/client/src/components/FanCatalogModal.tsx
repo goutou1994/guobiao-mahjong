@@ -22,7 +22,7 @@ export const FanCatalogModal: React.FC = () => {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return FAN_CATALOG.filter((f) => {
-      if (onlyRelevant && !relevantSet.has(f.id)) return false;
+      if (onlyRelevant && analysis && !relevantSet.has(f.id)) return false;
       if (selectedTier !== null && f.points !== selectedTier) return false;
       if (q) {
         const hit =

@@ -786,4 +786,42 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
       }
     }
   });
+
+  it('excludes dead 0-remaining waits from direct tenpai keyDraws and estimatedFan, and keeps fanCatalog tips consistent with flower rules', () => {
+    // 1. Hand discarding 9p waits on 1m (dead: 0 remaining, higher fan via 老少副/清一色 etc.) and 4m (live)
+    // Open pong 5z (箭刻 2) + open pong 6z (双箭刻 6 total) + concealed 123m 23m 555m 2z 2z 9p:
+    // Discarding 9p -> 混一色(6) + 双箭刻(6) = 12 base fan on both 1m and 4m;
+    // Wait on 1m has 123m+123m 一般高 (+1 = 13 fan) and 4m has 123m+234m (12 fan).
+    // Mark all 4 copies of 1m visible so 1m is dead (0 remaining) while 4m is still live.
+    const melds = [
+      { type: 'pong' as const, tiles: parseTileCodes('5z 5z 5z'), concealed: false },
+      { type: 'pong' as const, tiles: parseTileCodes('6z 6z 6z'), concealed: false },
+    ];
+    const hand14 = parseTileCodes('1m 2m 3m 2m 3m 2z 2z 9p');
+    const vis = buildVisibleCounts(hand14, [melds[0].tiles, melds[1].tiles], [
+      codeToTileKind('1m'),
+      codeToTileKind('1m'),
+      codeToTileKind('1m'),
+    ]);
+    const routes = recommendStrategies({
+      concealed: hand14,
+      melds,
+      flowerCount: 0,
+      prevalentWind: 0,
+      seatWind: 1,
+      visibleCounts: vis,
+    });
+    const fastest = routes.find((r) => r.id === 'fastest');
+    expect(fastest).toBeDefined();
+    expect(fastest!.title).toBe('直接听牌起和');
+    expect(fastest!.keyDraws.every((kd) => kd.remaining > 0)).toBe(true);
+    expect(fastest!.keyDraws.some((kd) => kd.tileKind === codeToTileKind('1m'))).toBe(false);
+    expect(fastest!.keyDraws.some((kd) => kd.tileKind === codeToTileKind('4m'))).toBe(true);
+
+    // 2. Non-flower fan tips must not mislead beginners into thinking flowers count toward 8-fan minimum
+    for (const def of FAN_MAP.values()) {
+      if (def.id === 'hua_pai' || !def.tip) continue;
+      expect(def.tip).not.toMatch(/或花牌即满|箭刻\/花牌|平和\/花牌/);
+    }
+  });
 });

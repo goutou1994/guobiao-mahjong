@@ -469,6 +469,14 @@ io.on('connection', (socket) => {
       }
 
       socketToToken.set(socket.id, token);
+      // If current host is offline and no offline timer is pending (e.g. timer fired while only bots remained),
+      // transfer host immediately or schedule transfer so the match/lobby never deadlocks.
+      const offlineHost = engine.players.find((p) => p && !p.isBot && p.isHost && !p.connected);
+      if (offlineHost && !offlineTimers.has(offlineHost.token)) {
+        if (!engine.transferHostIfOffline()) {
+          scheduleOfflineTimer(offlineHost.token);
+        }
+      }
       if (res.replacedBotName) {
         console.log(
           `[mahjong] 观战玩家「${safeName.trim() || '麻友'}」顶替了座位 ${(res.seat ?? 0) + 1} 的 ${res.replacedBotName}`

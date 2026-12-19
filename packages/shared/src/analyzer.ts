@@ -1116,8 +1116,11 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       });
       const bestOpt = validDiscardTenpai[0];
       const bestValidWaits = bestOpt.waits
-        .filter((w) => w.meetsMinimumDiscard || w.meetsMinimumSelfDraw)
+        .filter((w) => (w.meetsMinimumDiscard || w.meetsMinimumSelfDraw) && w.remainingCount > 0)
         .sort((a, b) => b.remainingCount - a.remainingCount || b.selfDrawScore.totalFan - a.selfDrawScore.totalFan);
+      const liveMaxFan = Math.max(
+        ...bestValidWaits.map((w) => Math.max(w.discardScore.totalFan, w.selfDrawScore.totalFan))
+      );
       const bestWaitFans = bestValidWaits[0]?.discardScore.meetsMinimum
         ? bestValidWaits[0].discardScore.fans
         : bestValidWaits[0]?.selfDrawScore.fans ?? [];
@@ -1132,7 +1135,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         tag: '稳达8番',
         targetFans: topFans.length ? topFans : ['已达 8 番起和听牌'],
         targetFanIds: topFanIds,
-        estimatedFan: bestOpt.maxFan,
+        estimatedFan: liveMaxFan,
         shanten: 0,
         recommendedDiscards: validDiscardTenpai.slice(0, 2).map((o) => o.discardKind),
         keyDraws: bestValidWaits.slice(0, 6).map((w) => ({
@@ -1140,7 +1143,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
           remaining: w.remainingCount,
         })),
         totalKeyDrawRemaining: bestValidWaits.reduce((s, w) => s + w.remainingCount, 0),
-        explanation: `打出推荐牌后即可直接进入满足 8 番起和的有效听牌（最高 ${bestOpt.maxFan} 番），优先锁定高剩余张数听口。`,
+        explanation: `打出推荐牌后即可直接进入满足 8 番起和的有效听牌（最高 ${liveMaxFan} 番），优先锁定高剩余张数听口。`,
       });
     } else if (concealed.length + openCount * 3 === 13 && validDirectWaits.length > 0) {
       const sortedWaits = [...validDirectWaits].sort(
