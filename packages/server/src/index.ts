@@ -362,6 +362,7 @@ io.on('connection', (socket) => {
       }
 
       const token = payload.token.trim();
+      const prevToken = socketToToken.get(socket.id);
       const safeName = typeof payload.name === 'string' ? payload.name : '麻友';
 
       const res = engine.joinHuman(
@@ -389,6 +390,16 @@ io.on('connection', (socket) => {
       }
 
       socketToToken.set(socket.id, token);
+      // If this socket previously held a different seated token, cleanly mark that previous seat offline
+      if (prevToken && prevToken !== token) {
+        const stillBound = [...socketToToken.values()].includes(prevToken);
+        if (!stillBound) {
+          const prevSeat = engine.disconnectHuman(prevToken);
+          if (prevSeat !== null) {
+            scheduleOfflineTimer(prevToken);
+          }
+        }
+      }
       // If current host is offline and no offline timer is pending (e.g. timer fired before this human joined),
       // transfer host immediately or schedule transfer so lobby never deadlocks.
       const offlineHost = engine.players.find((p) => p && !p.isBot && p.isHost && !p.connected);
@@ -423,6 +434,11 @@ io.on('connection', (socket) => {
       }
 
       const token = payload.token.trim();
+      const prevToken = socketToToken.get(socket.id);
+      if (prevToken && prevToken !== token && engine.findSeatByToken(prevToken) !== null) {
+        socket.emit('room:error', '你已在当前牌桌入座，无法再顶替其他 AI 座位。');
+        return;
+      }
       const safeName = typeof payload.name === 'string' ? payload.name : '麻友';
       const preferredSeat =
         typeof payload.seat === 'number' && Number.isInteger(payload.seat)

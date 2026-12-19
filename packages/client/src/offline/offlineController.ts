@@ -215,9 +215,11 @@ export class OfflineGameController {
     this.clearAutoTimer();
     this.scheduledAutoKey = autoKey;
 
+    const isRoundOpening = this.engine.lastEvent?.type === 'round_start';
     const isClaim = this.engine.phase === 'waiting_claims';
-    const delayMs =
-      first.kind === 'bot'
+    const delayMs = isRoundOpening
+      ? 3350
+      : first.kind === 'bot'
         ? isClaim
           ? 380 + Math.floor(Math.random() * 240)
           : 440 + Math.floor(Math.random() * 280)
@@ -251,6 +253,23 @@ export class OfflineGameController {
         }
       } catch (err) {
         console.error('[mahjong-offline] automated action error:', err);
+        // Safe fallback so an unexpected bot/autoplay error can never deadlock unlimited-time offline play
+        try {
+          if (this.engine.phase === 'waiting_claims') {
+            if (this.engine.handleAction(first.seat, { type: 'pass' }).ok) {
+              this.emitState();
+            }
+          } else if (
+            this.engine.phase === 'playing_turn' &&
+            this.engine.currentTurnSeat === first.seat
+          ) {
+            if (this.engine.executeTimeout()) {
+              this.emitState();
+            }
+          }
+        } catch (fallbackErr) {
+          console.error('[mahjong-offline] automated fallback error:', fallbackErr);
+        }
       }
     }, delayMs);
   }

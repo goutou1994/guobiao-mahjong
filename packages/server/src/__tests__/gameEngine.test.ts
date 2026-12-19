@@ -673,4 +673,69 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(engine.handleAction(0, { type: 'discard', tileId: firstTileId }).ok).toBe(true);
     expect(engine.turnDeadline).toBeNull();
   });
+
+  it('refreshes deadline and clears automated queue when a spectator takes over an active turn or pending claim bot', () => {
+    const engine = new MahjongGameEngine({
+      enableFlowers: false,
+      turnTimeoutSec: 30,
+      claimTimeoutSec: 15,
+    });
+    expect(engine.joinHuman('host1', '房主').ok).toBe(true);
+    expect(engine.addBot('host1').ok).toBe(true);
+    expect(engine.addBot('host1').ok).toBe(true);
+    expect(engine.addBot('host1').ok).toBe(true);
+    expect(engine.startMatch('host1').ok).toBe(true);
+
+    // Force seat 2 (bot) to hold two copies of seat 0's first tile so discarding triggers waiting_claims
+    const discardTile = engine.players[0]!.hand[0];
+    engine.players[2]!.hand[0] = { id: 9001, kind: discardTile.kind };
+    engine.players[2]!.hand[1] = { id: 9002, kind: discardTile.kind };
+    // Ensure seat 1 and seat 3 cannot claim to isolate seat 2
+    const safeKind = discardTile.kind === 31 ? 32 : 31;
+    for (let i = 0; i < engine.players[1]!.hand.length; i++) {
+      engine.players[1]!.hand[i] = { id: 9100 + i, kind: (safeKind + (i % 2)) % 34 };
+    }
+    for (let i = 0; i < engine.players[3]!.hand.length; i++) {
+      engine.players[3]!.hand[i] = { id: 9300 + i, kind: (safeKind + (i % 2)) % 34 };
+    }
+
+    expect(engine.handleAction(0, { type: 'discard', tileId: discardTile.id }).ok).toBe(true);
+    expect(engine.phase).toBe('waiting_claims');
+    expect(engine.getPendingAutomatedSeats().some((s) => s.seat === 2 && s.kind === 'bot')).toBe(
+      true
+    );
+
+    // Expire deadline slightly in the past to verify refreshDeadline() issues a fresh future deadline
+    engine.turnDeadline = Date.now() - 1000;
+    const takeClaimRes = engine.takeOverBotSeat('spec_claim', '抢碰玩家', 2);
+    expect(takeClaimRes.ok).toBe(true);
+    expect(engine.turnDeadline).not.toBeNull();
+    expect(engine.turnDeadline!).toBeGreaterThan(Date.now());
+    expect(engine.getPendingAutomatedSeats().some((s) => s.seat === 2)).toBe(false);
+
+    // Seat 2 human now sees Pong available and can act directly
+    const view2 = engine.getStateViewForSeat(2);
+    expect(view2.availableActions.canClaimPong).toBe(true);
+    expect(engine.handleAction(2, { type: 'pong' }).ok).toBe(true);
+    expect(engine.phase).toBe('playing_turn');
+    expect(engine.currentTurnSeat).toBe(2);
+
+    // Discard to pass turn to bot seat 3, then have another spectator take over active turn bot seat 3
+    const seat2Discard = engine.players[2]!.hand[0];
+    expect(engine.handleAction(2, { type: 'discard', tileId: seat2Discard.id }).ok).toBe(true);
+    // If any claim window opened, pass all pending claims
+    if (engine.phase === 'waiting_claims') {
+      engine.executeTimeout();
+    }
+    expect(engine.phase).toBe('playing_turn');
+    expect(engine.currentTurnSeat).toBe(3);
+    expect(engine.getPendingAutomatedSeats()).toEqual([{ seat: 3, kind: 'bot' }]);
+
+    engine.turnDeadline = Date.now() - 1000;
+    const takeTurnRes = engine.takeOverBotSeat('spec_turn', '接管玩家', 3);
+    expect(takeTurnRes.ok).toBe(true);
+    expect(engine.turnDeadline!).toBeGreaterThan(Date.now());
+    expect(engine.getPendingAutomatedSeats()).toEqual([]);
+    expect(engine.getStateViewForSeat(3).availableActions.canDiscard).toBe(true);
+  });
 });

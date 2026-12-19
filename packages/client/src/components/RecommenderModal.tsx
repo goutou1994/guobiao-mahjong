@@ -209,15 +209,17 @@ const RouteCard: React.FC<{ route: StrategyRecommendation; index: number }> = ({
 export const RecommenderModal: React.FC = () => {
   const show = useGameStore((s) => s.showRecommender);
   const setShow = useGameStore((s) => s.setShowRecommender);
-  const enabled = useGameStore((s) => s.gameState?.config.enableRecommender ?? true);
+  const gameState = useGameStore((s) => s.gameState);
+  const enabled = gameState?.config.enableRecommender ?? true;
+  const isPlaying = Boolean(gameState && gameState.phase !== 'lobby');
   const { publicInput } = useHandAnalysis();
 
   const routes = useMemo(() => {
-    if (!show || !enabled || !publicInput) return [];
+    if (!show || !enabled || !isPlaying || !publicInput) return [];
     return recommendStrategies(publicInput);
-  }, [show, enabled, publicInput]);
+  }, [show, enabled, isPlaying, publicInput]);
 
-  if (!show || !enabled) return null;
+  if (!show || !enabled || !isPlaying) return null;
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#040a18]/72 backdrop-blur-sm">

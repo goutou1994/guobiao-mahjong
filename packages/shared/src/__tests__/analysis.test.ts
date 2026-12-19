@@ -220,6 +220,8 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
 
     const prompt = generateAdvisorPrompt(mockState);
     expect(prompt).toContain('8 番起和，花牌不计入 8 番起和门槛');
+    expect(prompt).toContain('花牌仅在达 8 番后加分');
+    expect(prompt).not.toContain('利用花牌');
     expect(prompt).toContain('普通包铳模式');
     expect(prompt).toContain('一万');
     expect(prompt).toContain('红中');

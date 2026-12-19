@@ -172,7 +172,14 @@ let bannerTimer: ReturnType<typeof setTimeout> | null = null;
 let lastHandledSeq = 0;
 let lastSoundDiscardId: number | null = null;
 let offlineController: OfflineGameController | null = null;
-let latestOnlineGameState: GameStateView | null = null;
+let suppressEventsOnNextSync = false;
+
+function clearBannerTimer(): void {
+  if (bannerTimer) {
+    clearTimeout(bannerTimer);
+    bannerTimer = null;
+  }
+}
 
 function applyIncomingGameState(
   state: GameStateView,
@@ -183,122 +190,132 @@ function applyIncomingGameState(
     lastSoundDiscardId = null;
   }
 
-  // Process all newly emitted events in this transition (so an_kong / ming_kong / add_kong / flower / discard
-  // are never swallowed when immediately followed by a draw event!)
   const batch =
     state.recentEvents && state.recentEvents.length > 0
       ? state.recentEvents
       : state.lastEvent
         ? [state.lastEvent]
         : [];
-  const newEvents = batch.filter((ev) => ev.seq > lastHandledSeq);
-  if (newEvents.length > 0) {
-    lastHandledSeq = newEvents[newEvents.length - 1].seq;
 
-    let chosenBanner: Omit<ActionBanner, 'id'> | null = null;
-    let chosenBannerPriority = -1;
-    const bannerPriority = (t: CalloutActionType): number => {
-      if (t === 'hu' || t === 'draw_game') return 5;
-      if (t === 'an_kong' || t === 'ming_kong' || t === 'add_kong') return 4;
-      if (t === 'pong' || t === 'chi') return 3;
-      return 2; // flower
-    };
-    const setBanner = (payload: Omit<ActionBanner, 'id'>) => {
-      const prio = bannerPriority(payload.actionType);
-      if (prio >= chosenBannerPriority) {
-        chosenBanner = payload;
-        chosenBannerPriority = prio;
-      }
-    };
+  if (suppressEventsOnNextSync) {
+    // Hydrate cursors silently when returning from offline mode so historical events
+    // never replay stale sounds, callout banners, or full-screen grand win animations.
+    suppressEventsOnNextSync = false;
+    lastHandledSeq =
+      batch.length > 0 ? batch[batch.length - 1].seq : (state.lastEvent?.seq ?? 0);
+    lastSoundDiscardId = state.lastDiscard?.tile.id ?? null;
+  } else {
+    // Process all newly emitted events in this transition (so an_kong / ming_kong / add_kong / flower / discard
+    // are never swallowed when immediately followed by a draw event!)
+    const newEvents = batch.filter((ev) => ev.seq > lastHandledSeq);
+    if (newEvents.length > 0) {
+      lastHandledSeq = newEvents[newEvents.length - 1].seq;
 
-    let playedDiscardSound = false;
-    let triggeredGrandWin = false;
-
-    for (const ev of newEvents) {
-      const actor = state.players[ev.seat];
-      const actorName = actor?.name ?? '';
-      const baseMeta = {
-        seat: ev.seat,
-        avatar: actor?.avatar ?? null,
-        tileKind: ev.tileKind,
-        tileTheme: actor?.tileTheme ?? 'classic',
+      let chosenBanner: Omit<ActionBanner, 'id'> | null = null;
+      let chosenBannerPriority = -1;
+      const bannerPriority = (t: CalloutActionType): number => {
+        if (t === 'hu' || t === 'draw_game') return 5;
+        if (t === 'an_kong' || t === 'ming_kong' || t === 'add_kong') return 4;
+        if (t === 'pong' || t === 'chi') return 3;
+        return 2; // flower
+      };
+      const setBanner = (payload: Omit<ActionBanner, 'id'>) => {
+        const prio = bannerPriority(payload.actionType);
+        if (prio >= chosenBannerPriority) {
+          chosenBanner = payload;
+          chosenBannerPriority = prio;
+        }
       };
 
-      if (ev.type === 'round_start') {
-        soundEngine.playDice();
-      } else if (ev.type === 'draw') {
-        if (ev.seat === state.mySeat) soundEngine.playDraw();
-      } else if (ev.type === 'discard') {
-        soundEngine.playDiscard(actor?.tileTheme);
-        playedDiscardSound = true;
-        if (state.lastDiscard) lastSoundDiscardId = state.lastDiscard.tile.id;
-      } else if (ev.type === 'flower') {
-        soundEngine.playFlower();
-        setBanner({ actionType: 'flower', text: '补花', subtext: actorName, ...baseMeta });
-      } else if (ev.type === 'chi') {
-        soundEngine.playMeld();
-        setBanner({ actionType: 'chi', text: '吃', subtext: actorName, ...baseMeta });
-      } else if (ev.type === 'pong') {
-        soundEngine.playMeld();
-        setBanner({ actionType: 'pong', text: '碰', subtext: actorName, ...baseMeta });
-      } else if (ev.type === 'ming_kong' || ev.type === 'an_kong' || ev.type === 'add_kong') {
-        soundEngine.playMeld();
-        const label = ev.type === 'an_kong' ? '暗杠' : ev.type === 'add_kong' ? '加杠' : '明杠';
-        setBanner({ actionType: ev.type, text: label, subtext: actorName, ...baseMeta });
-      } else if (ev.type === 'hu') {
-        if (!triggeredGrandWin && chosenBannerPriority < 5) {
-          const winners = state.roundSettlement?.winners ?? [];
-          const topWinner =
-            winners.length > 0
-              ? [...winners].sort((a, b) => b.fanResult.totalFan - a.fanResult.totalFan)[0]
-              : undefined;
-          const winnerPlayer = topWinner ? state.players[topWinner.seat] : null;
-          const grandPayload =
-            topWinner && winnerPlayer
-              ? detectGrandWinFromWinner(
-                  topWinner,
-                  winnerPlayer.name,
-                  winnerPlayer.avatar,
-                  winnerPlayer.tileTheme
-                )
-              : null;
-          if (grandPayload) {
-            set({ grandWinCinema: grandPayload });
-            triggeredGrandWin = true;
-          } else {
-            soundEngine.playHu();
-            const isMultiHu = winners.length > 1;
-            const multiNames = isMultiHu
-              ? winners.map((w) => state.players[w.seat]?.name ?? `座位${w.seat + 1}`).join(' / ')
-              : actorName;
-            setBanner({
-              actionType: 'hu',
-              text: isMultiHu ? '一炮多响' : '和牌',
-              subtext: multiNames,
-              ...baseMeta,
-            });
-          }
-        }
-      } else if (ev.type === 'draw_game') {
-        setBanner({
-          actionType: 'draw_game',
-          text: '荒庄流局',
-          subtext: '牌墙已摸空',
+      let playedDiscardSound = false;
+      let triggeredGrandWin = false;
+
+      for (const ev of newEvents) {
+        const actor = state.players[ev.seat];
+        const actorName = actor?.name ?? '';
+        const baseMeta = {
           seat: ev.seat,
-        });
+          avatar: actor?.avatar ?? null,
+          tileKind: ev.tileKind,
+          tileTheme: actor?.tileTheme ?? 'classic',
+        };
+
+        if (ev.type === 'round_start') {
+          soundEngine.playDice();
+        } else if (ev.type === 'draw') {
+          if (ev.seat === state.mySeat) soundEngine.playDraw();
+        } else if (ev.type === 'discard') {
+          soundEngine.playDiscard(actor?.tileTheme);
+          playedDiscardSound = true;
+          if (state.lastDiscard) lastSoundDiscardId = state.lastDiscard.tile.id;
+        } else if (ev.type === 'flower') {
+          soundEngine.playFlower();
+          setBanner({ actionType: 'flower', text: '补花', subtext: actorName, ...baseMeta });
+        } else if (ev.type === 'chi') {
+          soundEngine.playMeld();
+          setBanner({ actionType: 'chi', text: '吃', subtext: actorName, ...baseMeta });
+        } else if (ev.type === 'pong') {
+          soundEngine.playMeld();
+          setBanner({ actionType: 'pong', text: '碰', subtext: actorName, ...baseMeta });
+        } else if (ev.type === 'ming_kong' || ev.type === 'an_kong' || ev.type === 'add_kong') {
+          soundEngine.playMeld();
+          const label = ev.type === 'an_kong' ? '暗杠' : ev.type === 'add_kong' ? '加杠' : '明杠';
+          setBanner({ actionType: ev.type, text: label, subtext: actorName, ...baseMeta });
+        } else if (ev.type === 'hu') {
+          if (!triggeredGrandWin && chosenBannerPriority < 5) {
+            const winners = state.roundSettlement?.winners ?? [];
+            const topWinner =
+              winners.length > 0
+                ? [...winners].sort((a, b) => b.fanResult.totalFan - a.fanResult.totalFan)[0]
+                : undefined;
+            const winnerPlayer = topWinner ? state.players[topWinner.seat] : null;
+            const grandPayload =
+              topWinner && winnerPlayer
+                ? detectGrandWinFromWinner(
+                    topWinner,
+                    winnerPlayer.name,
+                    winnerPlayer.avatar,
+                    winnerPlayer.tileTheme
+                  )
+                : null;
+            if (grandPayload) {
+              set({ grandWinCinema: grandPayload });
+              triggeredGrandWin = true;
+            } else {
+              soundEngine.playHu();
+              const isMultiHu = winners.length > 1;
+              const multiNames = isMultiHu
+                ? winners.map((w) => state.players[w.seat]?.name ?? `座位${w.seat + 1}`).join(' / ')
+                : actorName;
+              setBanner({
+                actionType: 'hu',
+                text: isMultiHu ? '一炮多响' : '和牌',
+                subtext: multiNames,
+                ...baseMeta,
+              });
+            }
+          }
+        } else if (ev.type === 'draw_game') {
+          setBanner({
+            actionType: 'draw_game',
+            text: '荒庄流局',
+            subtext: '牌墙已摸空',
+            seat: ev.seat,
+          });
+        }
       }
-    }
 
-    if (!triggeredGrandWin && chosenBanner) {
-      triggerBanner(set, chosenBanner);
-    }
+      if (!triggeredGrandWin && chosenBanner) {
+        triggerBanner(set, chosenBanner);
+      }
 
-    if (!playedDiscardSound && state.lastDiscard && state.lastDiscard.tile.id !== lastSoundDiscardId) {
-      const hadPrevState = get().gameState !== null && get().gameState?.phase !== 'lobby';
-      lastSoundDiscardId = state.lastDiscard.tile.id;
-      if (hadPrevState) {
-        const discarderTheme = state.players[state.lastDiscard.seat]?.tileTheme;
-        soundEngine.playDiscard(discarderTheme);
+      if (!playedDiscardSound && state.lastDiscard && state.lastDiscard.tile.id !== lastSoundDiscardId) {
+        const hadPrevState = get().gameState !== null && get().gameState?.phase !== 'lobby';
+        lastSoundDiscardId = state.lastDiscard.tile.id;
+        if (hadPrevState) {
+          const discarderTheme = state.players[state.lastDiscard.seat]?.tileTheme;
+          soundEngine.playDiscard(discarderTheme);
+        }
       }
     }
   }
@@ -308,10 +325,21 @@ function applyIncomingGameState(
   const prevSel = get().selectedTileId;
   const stillHasSel = prevSel !== null && me?.hand?.some((t) => t.id === prevSel);
 
+  if (state.phase === 'lobby') {
+    clearBannerTimer();
+  }
+
   set({
     gameState: state,
     selectedTileId: stillHasSel ? prevSel : null,
-    ...(state.phase === 'lobby' ? { grandWinCinema: null } : {}),
+    ...(state.phase === 'lobby'
+      ? {
+          grandWinCinema: null,
+          actionBanner: null,
+          showRecommender: false,
+          showPromptModal: false,
+        }
+      : {}),
   });
 }
 
@@ -415,7 +443,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
 
     socket.on('game:state', (state: GameStateView) => {
-      latestOnlineGameState = state;
       if (get().offlineMode) return;
       applyIncomingGameState(state, set, get);
     });
@@ -425,18 +452,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   startOfflineGame: (nameArg) => {
     const { token, playerName, playerAvatar, tileTheme, customBackColor, gameState, socket } = get();
+    // Do not persist fallback offline name into localStorage/playerName, so returning to online
+    // mode will not falsely auto-join a seat for unseated/spectator users.
     const finalName = (nameArg ?? playerName).trim() || '单机雀士';
-    localStorage.setItem(STORAGE_NAME_KEY, finalName);
 
     if (offlineController) {
       offlineController.dispose();
       offlineController = null;
     }
 
-    if (socket?.connected) {
+    // Unconditionally disconnect socket to cancel any active Socket.IO background reconnect loop
+    if (socket) {
       socket.disconnect();
     }
 
+    clearBannerTimer();
+    suppressEventsOnNextSync = false;
     lastHandledSeq = 0;
     lastSoundDiscardId = null;
 
@@ -450,12 +481,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     set({
       offlineMode: true,
-      playerName: finalName,
+      connected: false,
       lastError: null,
       connectError: null,
       selectedTileId: null,
       grandWinCinema: null,
       actionBanner: null,
+      showRecommender: false,
+      showPromptModal: false,
+      showGmModal: false,
     });
 
     offlineController = new OfflineGameController({
@@ -480,14 +514,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       offlineController.dispose();
       offlineController = null;
     }
+    clearBannerTimer();
+    suppressEventsOnNextSync = true;
     lastHandledSeq = 0;
     lastSoundDiscardId = null;
     set({
       offlineMode: false,
-      gameState: latestOnlineGameState,
+      gameState: null,
       selectedTileId: null,
       grandWinCinema: null,
       actionBanner: null,
+      showRecommender: false,
+      showPromptModal: false,
+      showGmModal: false,
       lastError: null,
       connectError: null,
     });

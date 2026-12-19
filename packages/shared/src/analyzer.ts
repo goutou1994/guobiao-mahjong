@@ -1192,8 +1192,14 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       const maxTenpaiFan = live.discardTenpaiOptions.length
         ? Math.max(...live.discardTenpaiOptions.map((o) => o.maxFan))
         : live.waits.length
-          ? Math.max(...live.waits.map((w) => w.selfDrawScore.totalFan))
+          ? Math.max(
+              ...live.waits.map((w) => Math.max(w.discardScore.totalFan, w.selfDrawScore.totalFan))
+            )
           : withFlowerBonus(estBase);
+      const fastestEstimatedFan =
+        hasAnyTenpai && !hasDeadValidTenpai
+          ? maxTenpaiFan
+          : Math.max(withFlowerBonus(estBase), maxTenpaiFan);
 
       routes.push({
         id: 'fastest',
@@ -1211,7 +1217,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
           : useSevenPairsForFast
             ? ['qi_dui']
             : ['ping_he', 'duan_yao', 'men_qian_qing'],
-        estimatedFan: Math.max(withFlowerBonus(estBase), maxTenpaiFan),
+        estimatedFan: fastestEstimatedFan,
         shanten: evalFast.bestShanten,
         recommendedDiscards: evalFast.recommendedDiscards,
         keyDraws: evalFast.keyDraws,
@@ -1960,16 +1966,21 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
   }
 
   // Sort routes: prioritize direct self-hu, then achievable 8-fan & low shanten & high effective draws
+  const qualifiesEightFanBonus = (r: StrategyRecommendation): boolean => {
+    if (r.estimatedFan < 8) return false;
+    if (r.id === 'fastest' && r.tag !== '稳达8番' && r.title.includes('绝张')) return false;
+    return r.shanten < 0 || r.totalKeyDrawRemaining > 0;
+  };
   routes.sort((a, b) => {
     if (a.shanten < 0 && b.shanten >= 0) return -1;
     if (b.shanten < 0 && a.shanten >= 0) return 1;
     const scoreA =
-      (a.estimatedFan >= 8 ? 30 : 0) -
+      (qualifiesEightFanBonus(a) ? 30 : 0) -
       a.shanten * 14 +
       Math.min(20, a.totalKeyDrawRemaining) +
       Math.min(18, a.estimatedFan * 0.5);
     const scoreB =
-      (b.estimatedFan >= 8 ? 30 : 0) -
+      (qualifiesEightFanBonus(b) ? 30 : 0) -
       b.shanten * 14 +
       Math.min(20, b.totalKeyDrawRemaining) +
       Math.min(18, b.estimatedFan * 0.5);

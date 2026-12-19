@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Camera,
@@ -51,7 +51,16 @@ export const LobbyView: React.FC = () => {
   const [nameInput, setNameInput] = useState(
     playerName || `牌友${Math.floor(Math.random() * 90 + 10)}`
   );
+  const [offlineNameInput, setOfflineNameInput] = useState(playerName || '单机雀士');
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  const currentMeName =
+    gameState && gameState.mySeat !== null ? gameState.players[gameState.mySeat]?.name : undefined;
+  useEffect(() => {
+    if (offlineMode && currentMeName) {
+      setOfflineNameInput(currentMeName);
+    }
+  }, [offlineMode, currentMeName]);
 
   if (!gameState || gameState.phase !== 'lobby') return null;
 
@@ -245,8 +254,8 @@ export const LobbyView: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="px-3.5 py-2.5 rounded-xl ms-card-active flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
+              <div className="px-3.5 py-2.5 rounded-xl ms-card-active flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
@@ -266,8 +275,38 @@ export const LobbyView: React.FC = () => {
                       更换
                     </span>
                   </button>
-                  <div className="text-xs">
-                    <div className="font-bold text-[#fff5dc]">已入座：{me?.name}</div>
+                  <div className="text-xs min-w-0 flex-1">
+                    {offlineMode ? (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <input
+                          type="text"
+                          value={offlineNameInput}
+                          onChange={(e) => setOfflineNameInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && offlineNameInput.trim()) {
+                              joinRoom(offlineNameInput);
+                              showToast('昵称已更新！');
+                            }
+                          }}
+                          maxLength={14}
+                          placeholder="输入昵称"
+                          className="w-32 sm:w-40 px-2.5 py-1 rounded-lg bg-[#071126] border border-[#d4a955]/45 text-[#fff5dc] text-xs font-bold placeholder:text-[#6e8ab5] focus:outline-none focus:border-[#f5d58c]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!offlineNameInput.trim()) return;
+                            joinRoom(offlineNameInput);
+                            showToast('昵称已更新！');
+                          }}
+                          className="px-2.5 py-1 rounded-lg ms-btn-navy text-[11px] font-bold text-[#fae2a3]"
+                        >
+                          改名
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="font-bold text-[#fff5dc]">已入座：{me?.name}</div>
+                    )}
                     <div className="text-[#9cb7de] mt-0.5">
                       点击左侧头像可随时上传自定义头像，牌局内四家实时可见
                     </div>

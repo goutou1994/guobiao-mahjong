@@ -56,7 +56,7 @@ function toSimpleMelds(melds: readonly Meld[]): SimpleMeld[] {
 
 /**
  * Smart local AI bot decision during its own turn (discard / self-hu / an_kong / add_kong).
- * Respects MCR 8-fan awareness (including flowers).
+ * Respects MCR 8-fan minimum awareness (excluding flowers from the 8-fan threshold).
  */
 export function decideBotTurnAction(
   ctx: BotContext,

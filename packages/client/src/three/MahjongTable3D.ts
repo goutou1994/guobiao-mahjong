@@ -385,6 +385,7 @@ export class MahjongTable3D {
   private lastAnimatedDiscardId: number | null = null;
   private activeDrop: DiscardDropAnim | null = null;
   private lastEventSeq = 0;
+  private lastEventTimestamp = 0;
 
   private dragTileId: number | null = null;
   private dragStartY = 0;
@@ -1711,8 +1712,23 @@ if ( uTableGroundAO > 0.001 ) {
 
   public updateState(state: GameStateView): void {
     const prevEventSeq = this.lastEventSeq;
-    const isNewEvent = Boolean(state.lastEvent && state.lastEvent.seq !== prevEventSeq);
-    if (state.lastEvent) this.lastEventSeq = state.lastEvent.seq;
+    const prevEventTimestamp = this.lastEventTimestamp;
+    const seatChanged = this.currentState !== null && this.currentState.mySeat !== state.mySeat;
+
+    if (state.phase === 'lobby' || !state.lastEvent) {
+      this.lastEventSeq = 0;
+      this.lastEventTimestamp = 0;
+    }
+
+    const isNewEvent = Boolean(
+      state.lastEvent &&
+        (state.lastEvent.seq !== prevEventSeq ||
+          state.lastEvent.timestamp !== prevEventTimestamp)
+    );
+    if (state.lastEvent) {
+      this.lastEventSeq = state.lastEvent.seq;
+      this.lastEventTimestamp = state.lastEvent.timestamp;
+    }
 
     const isRoundStart = isNewEvent && state.lastEvent?.type === 'round_start';
     if (isRoundStart) {
@@ -1730,9 +1746,10 @@ if ( uTableGroundAO > 0.001 ) {
       state.phase === 'lobby' ||
       state.phase === 'round_end' ||
       state.phase === 'match_end' ||
+      seatChanged ||
       isNewEvent
     ) {
-      // Any subsequent gameplay event or phase change cleanly completes an active opening ceremony
+      // Any subsequent gameplay event, phase change, or seat takeover cleanly completes an active opening ceremony
       this.openingCeremony = null;
       this.pendingOpeningStart = false;
     }

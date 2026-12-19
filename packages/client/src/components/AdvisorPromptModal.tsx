@@ -11,13 +11,14 @@ export const AdvisorPromptModal: React.FC = () => {
 
   const [copied, setCopied] = useState(false);
   const enabled = gameState?.config.enableAdvisorPrompt ?? true;
+  const isPlaying = Boolean(gameState && gameState.phase !== 'lobby');
 
   const promptText = useMemo(() => {
-    if (!show || !enabled || !gameState) return '';
+    if (!show || !enabled || !isPlaying || !gameState) return '';
     return generateAdvisorPrompt(gameState);
-  }, [show, enabled, gameState]);
+  }, [show, enabled, isPlaying, gameState]);
 
-  if (!show || !enabled) return null;
+  if (!show || !enabled || !isPlaying) return null;
 
   const handleCopy = async () => {
     try {
