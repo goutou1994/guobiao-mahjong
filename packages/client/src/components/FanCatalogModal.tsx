@@ -54,7 +54,7 @@ export const FanCatalogModal: React.FC = () => {
                 国标麻将 81 番典籍图鉴
               </h2>
               <p className="text-[11px] text-[#9cb7de]">
-                共 {FAN_CATALOG.length} 个标准番种 · 8 番起和（本局花牌计入起和）
+                共 {FAN_CATALOG.length} 个标准番种 · 8 番起和（花牌不计入起和，达 8 番后加计）
               </p>
             </div>
           </div>

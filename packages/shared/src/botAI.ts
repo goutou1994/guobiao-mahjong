@@ -259,7 +259,7 @@ export function decideBotClaimAction(
     visibleCounts,
   });
   const curShanten = live.shanten.shanten;
-  const hasStrongFanBase = live.confirmedFanTotal >= 4 || ctx.flowerCount >= 3;
+  const hasStrongFanBase = live.confirmedFanTotal >= 4;
   const alreadyValidTenpai = live.waits.some(
     (w) => (w.meetsMinimumDiscard || w.meetsMinimumSelfDraw) && w.remainingCount > 0
   );

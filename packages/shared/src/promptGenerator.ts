@@ -145,7 +145,7 @@ export function generateAdvisorPrompt(state: GameStateView): string {
     }**`
   );
   refLines.push(
-    `- 当前已确认基础番数：**${live.confirmedFanTotal} 番**（含花牌 ${me.flowers.length} 番），距 8 番起和还差 **${live.neededForEight} 番**`
+    `- 当前已确认起和基础番数：**${live.confirmedFanTotal} 番**（不含花牌；另已补花 ${me.flowers.length} 张，满 8 番起和后再加计），距 8 番起和还差 **${live.neededForEight} 番**`
   );
   if (live.confirmedFans.length > 0) {
     refLines.push(
@@ -201,7 +201,7 @@ export function generateAdvisorPrompt(state: GameStateView): string {
 
 ## 一、本局规则前提
 - **麻将种类**：中国国标麻将（81 番规则，遵循不重复、不拆移、套算一次等五大计番原则）
-- **起和条件**：**8 番起和，且花牌计入 8 番起和番数**（每张花牌 1 番）
+- **起和条件**：**8 番起和，花牌不计入 8 番起和门槛**（牌型达到 8 番起和后，每张花牌额外 +1 番）
 - **花牌设置**：${state.config.enableFlowers ? '开启花牌（144 张）' : '关闭花牌（136 张）'}
 - **计分模式**：${scoringModeDesc}
 
@@ -216,7 +216,7 @@ export function generateAdvisorPrompt(state: GameStateView): string {
 ## 三、我方手牌与状态
 - **暗手牌（共 ${myHandKinds.length} 张）**：${formatTileListZh(myHandKinds)}
 - **我方副露**：${me.melds.length > 0 ? me.melds.map(formatMeldZh).join(' ') : '无'}
-- **已补花牌（${me.flowers.length} 张，计 ${me.flowers.length} 番）**：${formatTileListZh(me.flowers.map((f) => f.kind))}
+- **已补花牌（${me.flowers.length} 张，满 8 番起和后另计 ${me.flowers.length} 番）**：${formatTileListZh(me.flowers.map((f) => f.kind))}
 
 ### 系统辅助参考（仅供参考）
 ${refLines.join('\n')}

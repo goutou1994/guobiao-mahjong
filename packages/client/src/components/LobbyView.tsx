@@ -149,7 +149,7 @@ export const LobbyView: React.FC = () => {
               </h1>
             </div>
             <p className="text-xs text-[#9cb7de] mt-0.5">
-              8 番起和（含花牌）· 完整 81 番实时算番 · 5 套全量定制麻将风格 · 自定义头像联机
+              8 番起和（花牌不计起和）· 完整 81 番实时算番 · 5 套全量定制麻将风格 · 自定义头像联机
             </p>
           </div>
           <div className="flex items-center gap-2 text-xs">
@@ -633,7 +633,7 @@ export const LobbyView: React.FC = () => {
                     <div className="text-xs font-semibold text-[#f3e7ca]">
                       开启 8 张花牌（144 张）
                     </div>
-                    <div className="text-[10px] text-[#89a5cf]">每张花牌 1 番，计入 8 番起和</div>
+                    <div className="text-[10px] text-[#89a5cf]">每张花牌 1 番，达 8 番起和后加计</div>
                   </div>
                   {renderSwitch(cfg.enableFlowers, !isHost, () =>
                     updateConfig({ enableFlowers: !cfg.enableFlowers })

@@ -705,20 +705,22 @@ function buildFinalResult(
   // Sort matched fans descending by points
   matched.sort((a, b) => b.points - a.points || a.name.localeCompare(b.name, 'zh-CN'));
 
-  const flowerFan = Math.max(0, flowerCount);
+  // Standard MCR rule: flowers do NOT count toward the 8-fan minimum;
+  // flower bonus (+1 each) is only added once baseFan >= 8.
+  const meetsMinimum = baseFan >= 8;
+  const flowerFan = meetsMinimum ? Math.max(0, flowerCount) : 0;
   if (flowerFan > 0) {
     const fDef = FAN_MAP.get('hua_pai')!;
     matched.push({ id: 'hua_pai', name: fDef.name, points: 1, count: flowerFan });
   }
 
-  // User rule: 8番起胡，包括花牌!
   const totalFan = baseFan + flowerFan;
   return {
     valid: true,
     baseFan,
     flowerFan,
     totalFan,
-    meetsMinimum: totalFan >= 8,
+    meetsMinimum,
     fans: matched,
     handType,
   };
@@ -1082,7 +1084,7 @@ function scoreKnittedStraightDecomp(
 /**
  * Full Chinese Official Mahjong (MCR) 81-Fan Scorer.
  * - `concealed` MUST include `ctx.winTile` (total concealed + melds*3 === 14).
- * - Flower tiles (`ctx.flowerCount`) count 1 fan each AND count toward the 8-fan minimum per user rule.
+ * - Flower tiles (`ctx.flowerCount`) do NOT count toward the 8-fan minimum; they add 1 fan each only once baseFan >= 8.
  */
 export function scoreHand(
   concealed: readonly TileKind[],
@@ -1297,7 +1299,12 @@ export function scoreHand(
   const nonWuFanResults = results.filter((r) => !r.fans.some((f) => f.id === 'wu_fan_he'));
   const pool = nonWuFanResults.length > 0 ? nonWuFanResults : results;
 
-  // 就高不就低原则: choose the decomposition with highest totalFan
-  pool.sort((a, b) => b.totalFan - a.totalFan || b.baseFan - a.baseFan);
+  // 就高不就低原则: prefer decompositions meeting 8-fan minimum, then highest totalFan
+  pool.sort(
+    (a, b) =>
+      Number(b.meetsMinimum) - Number(a.meetsMinimum) ||
+      b.totalFan - a.totalFan ||
+      b.baseFan - a.baseFan
+  );
   return pool[0];
 }

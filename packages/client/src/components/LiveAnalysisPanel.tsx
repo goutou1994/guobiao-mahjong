@@ -67,10 +67,12 @@ export const LiveAnalysisPanel: React.FC = () => {
         <div className="p-2.5 rounded-xl ms-card space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[#e6dbc2] font-medium">
-              当前确认{' '}
+              当前基础番{' '}
               <strong className="text-[#fae2a3] text-sm">{analysis.confirmedFanTotal}</strong> 番
               {analysis.flowerCount > 0 && (
-                <span className="text-[#9cb7de] ml-1">(含花 {analysis.flowerCount})</span>
+                <span className="text-[#9cb7de] ml-1" title="花牌不计入 8 番起和，达到 8 番后再加计">
+                  (+花 {analysis.flowerCount}，起和后计)
+                </span>
               )}
             </span>
             <span
@@ -194,7 +196,7 @@ export const LiveAnalysisPanel: React.FC = () => {
                     {!ok && (
                       <div className="mt-1 flex items-center gap-1 text-[10px] text-[#f5c76e]">
                         <AlertTriangle className="w-3 h-3 shrink-0" />
-                        <span>不足 8 番无法起和，需改听或补花</span>
+                        <span>基础番不足 8 番无法起和（花牌不计入起和），需改听或做番</span>
                       </div>
                     )}
 

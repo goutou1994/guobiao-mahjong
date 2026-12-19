@@ -950,10 +950,10 @@ export const FAN_CATALOG: readonly FanDefinition[] = [
     pinyin: 'huapai',
     points: 1,
     category: '补花加番',
-    description: '每补 1 张花牌（春夏秋冬、梅兰竹菊）计 1 番。本游戏规则中花牌计入 8 番起和！',
+    description: '每补 1 张花牌（春夏秋冬、梅兰竹菊）计 1 番。花牌不计入 8 番起和，达到 8 番起和后再叠加计分。',
     example: ex('1f 2f 3f 4f 5f 6f 7f 8f'),
     excludes: [],
-    tip: '本局规则：花牌计入 8 番起和门槛，多补花就能更快起和！',
+    tip: '国标规则：花牌不计入 8 番起和门槛，需先靠牌型凑足 8 番，成和后每张花牌额外 +1 番。',
   },
 ];
 

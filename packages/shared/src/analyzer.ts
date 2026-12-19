@@ -148,9 +148,9 @@ export function analyzeCurrentHand(input: PublicBoardInput): LiveHandAnalysis {
     relevantSet.add(id);
   };
 
-  // 1. Flowers (count toward 8-fan minimum!)
+  // 1. Flowers do NOT count toward the 8-fan minimum; keep relevant for encyclopedia filter only
   if (flowerCount > 0) {
-    addConfirmed('hua_pai', flowerCount);
+    relevantSet.add('hua_pai');
   }
 
   // 2. Collect all confirmed pungs/kongs (from melds or 3+ in concealed)
@@ -247,7 +247,7 @@ export function analyzeCurrentHand(input: PublicBoardInput): LiveHandAnalysis {
     relevantSet.add('bu_qiu_ren');
   }
 
-  // Confirmed fan total
+  // Confirmed non-flower base fan total (flowers do not count toward 8-fan minimum)
   const confirmedFanTotal = confirmedFans.reduce((sum, f) => sum + f.points * f.count, 0);
   const neededForEight = Math.max(0, 8 - confirmedFanTotal);
 
@@ -1017,6 +1017,10 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
     return -5;
   };
 
+  // Helper: flowers only add onto total fan AFTER base fan reaches >= 8
+  const withFlowerBonus = (baseEst: number): number =>
+    baseEst >= 8 ? baseEst + flowerCount : baseEst;
+
   // Sum confirmed fans excluding flower & men_qian_qing & optionally excluding honor/terminal fans
   const confirmedNonFlower = (opts: { includeClosed?: boolean; includeHonorTerm?: boolean } = {}): number => {
     const { includeClosed = true, includeHonorTerm = true } = opts;
@@ -1180,7 +1184,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         visibleCounts,
         generalDiscardPriority
       );
-      const estBase = Math.max(live.confirmedFanTotal, flowerCount + (isClosed ? 4 : 2));
+      const estBase = Math.max(live.confirmedFanTotal, isClosed ? 4 : 2);
       const hasAnyTenpai = live.discardTenpaiOptions.length > 0 || live.waits.length > 0;
       const hasDeadValidTenpai =
         live.discardTenpaiOptions.some((o) => o.hasValid8FanWait) ||
@@ -1189,7 +1193,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         ? Math.max(...live.discardTenpaiOptions.map((o) => o.maxFan))
         : live.waits.length
           ? Math.max(...live.waits.map((w) => w.selfDrawScore.totalFan))
-          : estBase;
+          : withFlowerBonus(estBase);
 
       routes.push({
         id: 'fastest',
@@ -1207,7 +1211,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
           : useSevenPairsForFast
             ? ['qi_dui']
             : ['ping_he', 'duan_yao', 'men_qian_qing'],
-        estimatedFan: Math.max(estBase, maxTenpaiFan),
+        estimatedFan: Math.max(withFlowerBonus(estBase), maxTenpaiFan),
         shanten: evalFast.bestShanten,
         recommendedDiscards: evalFast.recommendedDiscards,
         keyDraws: evalFast.keyDraws,
@@ -1215,8 +1219,8 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         explanation: hasDeadValidTenpai
           ? '当前满足 8 番的听口在场上已全部见光（剩余 0 张），建议拆牌换听或结合下方路线改做活张听口。'
           : hasAnyTenpai
-            ? '虽然已接近听牌，但当前听口不足 8 番，建议转听高番牌型或结合下方路线做番。'
-            : `优先减少向听数（当前 ${evalFast.bestShanten} 向听），配合已有番种与花牌凑够 8 番。`,
+            ? '虽然已接近听牌，但当前听口基础番不足 8 番（花牌不计入起和），建议转听高番牌型或结合下方路线做番。'
+            : `优先减少向听数（当前 ${evalFast.bestShanten} 向听），配合已有基础番种与做牌路线凑够 8 番起和。`,
       });
     }
   }
@@ -1374,12 +1378,13 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         compatibleExtra += hTerminals;
       }
 
-      const est = 6 + flowerCount + compatibleExtra;
+      const baseEst = 6 + compatibleExtra;
+      const est = withFlowerBonus(baseEst);
       routes.push({
         id: `half_flush_${bestHalfSuit}`,
         title: `${SUIT_NAMES[bestHalfSuit]}混一色路线`,
-        tag: est >= 8 ? '稳达8番' : '高番路线',
-        targetFans: ['混一色(6番)', '箭刻/风刻/花牌凑番'],
+        tag: baseEst >= 8 ? '稳达8番' : '高番路线',
+        targetFans: ['混一色(6番)', '箭刻/风刻/门清凑番'],
         targetFanIds: ['hun_yi_se', 'jian_ke', 'quan_feng_ke', 'men_feng_ke'],
         estimatedFan: est,
         shanten: bestHalfEval.bestShanten,
@@ -1387,9 +1392,9 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         keyDraws: bestHalfEval.keyDraws,
         totalKeyDrawRemaining: bestHalfEval.totalKeyDrawRemaining,
         explanation:
-          est >= 8
-            ? `只留${SUIT_NAMES[bestHalfSuit]}牌与字牌，清理其余两门散牌；混一色 6 番加上已有番种/花牌已稳达 8 番。`
-            : `只留${SUIT_NAMES[bestHalfSuit]}牌与字牌，清理其余两门散牌；混一色 6 番还需补 1 组箭刻/风刻或花牌/自摸凑足 8 番。`,
+          baseEst >= 8
+            ? `只留${SUIT_NAMES[bestHalfSuit]}牌与字牌，清理其余两门散牌；混一色 6 番加上已有基础番种已稳达 8 番${flowerCount > 0 ? `（成和后另加花牌 ${flowerCount} 番）` : ''}。`
+            : `只留${SUIT_NAMES[bestHalfSuit]}牌与字牌，清理其余两门散牌；混一色 6 番还需补 1 组箭刻/风刻或门清/自摸凑足 8 番起和。`,
       });
     }
 
@@ -1695,19 +1700,20 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       const { baseRank: r, perm } = bestMixedStepInfo;
       const desc = `${r}${r + 1}${r + 2}${SUIT_NAMES[perm[0]]} + ${r + 1}${r + 2}${r + 3}${SUIT_NAMES[perm[1]]} + ${r + 2}${r + 3}${r + 4}${SUIT_NAMES[perm[2]]}`;
       const extra4th = fourthSetConfirmedFans();
-      const est = 6 + flowerCount + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th) + (isClosed ? 2 : 0);
+      const baseEst = 6 + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th) + (isClosed ? 2 : 0);
+      const est = withFlowerBonus(baseEst);
       routes.push({
         id: `mixed_shifted_${r}_${perm.join('')}`,
         title: '三色三步高（6番+）',
-        tag: est >= 8 ? '稳达8番' : '最快听牌',
-        targetFans: ['三色三步高(6番)', '平和/断幺/门清/花牌'],
+        tag: baseEst >= 8 ? '稳达8番' : '最快听牌',
+        targetFans: ['三色三步高(6番)', '平和/断幺/门清'],
         targetFanIds: ['san_se_san_bu_gao', 'ping_he', 'duan_yao', 'men_qian_qing'],
         estimatedFan: est,
         shanten: bestMixedStepEval.bestShanten,
         recommendedDiscards: bestMixedStepEval.recommendedDiscards,
         keyDraws: bestMixedStepEval.keyDraws,
         totalKeyDrawRemaining: bestMixedStepEval.totalKeyDrawRemaining,
-        explanation: `按 ${desc} 构成三色三步高（${bestMixedStepEval.bestShanten} 向听），隐蔽性极强，搭配平和/门清/花牌轻松破 8 番。`,
+        explanation: `按 ${desc} 构成三色三步高（${bestMixedStepEval.bestShanten} 向听），隐蔽性极强，搭配平和/门清/断幺轻松破 8 番起和。`,
       });
     }
   }
@@ -1763,11 +1769,12 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       const excludesPengPengHe = live.confirmedFans.some(
         (f) => f.id === 'da_si_xi' || f.id === 'si_gang' || f.id === 'si_an_ke'
       );
-      const est = (excludesPengPengHe ? 0 : 6) + flowerCount + extraPungFans;
+      const baseEst = (excludesPengPengHe ? 0 : 6) + extraPungFans;
+      const est = withFlowerBonus(baseEst);
       routes.push({
         id: 'all_pungs',
         title: '碰碰和路线',
-        tag: est >= 8 ? '稳达8番' : '高番路线',
+        tag: baseEst >= 8 ? '稳达8番' : '高番路线',
         targetFans: ['碰碰和(6番)', '双暗刻/箭刻/幺九刻'],
         targetFanIds: ['peng_peng_he', 'shuang_an_ke', 'jian_ke', 'yao_jiu_ke'],
         estimatedFan: est,
@@ -1776,9 +1783,9 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         keyDraws: evalPung.keyDraws,
         totalKeyDrawRemaining: evalPung.totalKeyDrawRemaining,
         explanation:
-          est >= 8
-            ? `对子刻子较多（${evalPung.bestShanten} 向听），积极碰牌做碰碰和，搭配已有刻子或花牌已达 8 番。`
-            : `对子刻子较多（${evalPung.bestShanten} 向听），积极碰牌做碰碰和（6番），再补箭刻/风刻/幺九刻或花牌凑足 8 番。`,
+          baseEst >= 8
+            ? `对子刻子较多（${evalPung.bestShanten} 向听），积极碰牌做碰碰和，搭配已有刻子已达 8 番起和${flowerCount > 0 ? `（成和后另加花牌 ${flowerCount} 番）` : ''}。`
+            : `对子刻子较多（${evalPung.bestShanten} 向听），积极碰牌做碰碰和（6番），再补箭刻/风刻/幺九刻或双暗刻凑足 8 番起和。`,
       });
     }
   }
@@ -1795,14 +1802,15 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       // Exclude honor/terminal confirmed fans because 断幺 discards all honors & 1/9!
       const compatibleConfirmed = confirmedNonFlower({ includeClosed: true, includeHonorTerm: false });
       const pingHeCompatible = canPingHe && !hasConfirmedPungOrKong;
-      const est = 2 + (pingHeCompatible ? 2 : 0) + flowerCount + compatibleConfirmed;
+      const baseEst = 2 + (pingHeCompatible ? 2 : 0) + compatibleConfirmed;
+      const est = withFlowerBonus(baseEst);
       routes.push({
         id: 'all_simples',
         title: pingHeCompatible ? '断幺平和稳健路线' : '断幺中张路线',
-        tag: est >= 8 ? '稳达8番' : '最快听牌',
+        tag: baseEst >= 8 ? '稳达8番' : '最快听牌',
         targetFans: pingHeCompatible
           ? ['断幺(2番)', '平和(2番)', '门前清/不求人/一般高']
-          : ['断幺(2番)', '碰碰和/双暗刻/花牌'],
+          : ['断幺(2番)', '碰碰和/双暗刻'],
         targetFanIds: pingHeCompatible
           ? ['duan_yao', 'ping_he', 'men_qian_qing', 'yi_ban_gao']
           : ['duan_yao', 'peng_peng_he', 'shuang_an_ke'],
@@ -1812,8 +1820,8 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         keyDraws: evalSimple.keyDraws,
         totalKeyDrawRemaining: evalSimple.totalKeyDrawRemaining,
         explanation: pingHeCompatible
-          ? '清掉幺九与字牌保留 2~8 中张，靠断幺 + 平和 + 门清/自摸 + 花牌/顺子番稳定起和。'
-          : '清掉幺九与字牌保留 2~8 中张，用断幺叠加已有刻子与花牌凑足 8 番。',
+          ? '清掉幺九与字牌保留 2~8 中张，靠断幺 + 平和 + 门清/不求人/顺子番凑足 8 番起和。'
+          : '清掉幺九与字牌保留 2~8 中张，用断幺叠加已有刻子或高番牌型凑足 8 番起和。',
       });
     }
   }
@@ -1834,19 +1842,20 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       }
     );
     if (evalOutside.bestShanten <= 2 && evalOutside.totalKeyDrawRemaining > 0) {
-      const est = 4 + flowerCount + confirmedNonFlower({ includeClosed: isClosed, includeHonorTerm: true });
+      const baseEst = 4 + confirmedNonFlower({ includeClosed: isClosed, includeHonorTerm: true });
+      const est = withFlowerBonus(baseEst);
       routes.push({
         id: 'outside_hand',
         title: '全带幺路线（4番+）',
-        tag: est >= 8 ? '稳达8番' : '最快听牌',
-        targetFans: ['全带幺(4番)', '箭刻/风刻/幺九刻/花牌'],
+        tag: baseEst >= 8 ? '稳达8番' : '最快听牌',
+        targetFans: ['全带幺(4番)', '箭刻/风刻/幺九刻'],
         targetFanIds: ['quan_dai_yao', 'jian_ke', 'yao_jiu_ke'],
         estimatedFan: est,
         shanten: evalOutside.bestShanten,
         recommendedDiscards: evalOutside.recommendedDiscards,
         keyDraws: evalOutside.keyDraws,
         totalKeyDrawRemaining: evalOutside.totalKeyDrawRemaining,
-        explanation: `每组面子与将牌均带幺九或字牌（${evalOutside.bestShanten} 向听），搭配箭刻、风刻或花牌凑够 8 番。`,
+        explanation: `每组面子与将牌均带幺九或字牌（${evalOutside.bestShanten} 向听），搭配箭刻、风刻或幺九刻凑够 8 番起和。`,
       });
     }
   }

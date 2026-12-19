@@ -44,7 +44,7 @@ export const AdvisorPromptModal: React.FC = () => {
                 AI 军师提示词预览
               </h2>
               <p className="text-[11px] text-[#9cb7de]">
-                已按中文无歧义牌面、8 番起和（含花牌）规则与完整四家牌河格式化，支持任意大模型
+                已按中文无歧义牌面、8 番起和（花牌不计入起和）规则与完整四家牌河格式化，支持任意大模型
               </p>
             </div>
           </div>

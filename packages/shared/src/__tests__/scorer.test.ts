@@ -228,26 +228,42 @@ describe('MCR 81-Fan Catalog & Scoring Engine', () => {
     });
   });
 
-  describe('User Rule: 8-Fan Minimum INCLUDING Flower Tiles', () => {
-    it('meets 8-fan minimum when pattern fan is 6 + flower count is 2 (total = 8)', () => {
+  describe('Standard MCR Rule: 8-Fan Minimum EXCLUDING Flower Tiles', () => {
+    it('does NOT count flowers toward 8-fan minimum when baseFan < 8, and adds flower bonus once baseFan >= 8', () => {
       // Exact 6-fan 混一色: open 123m, 555m, 888m + concealed 234m + 2z 2z (win 4m, multi-wait 1m/4m)
-      const melds2: SimpleMeld[] = [
+      const melds6: SimpleMeld[] = [
         { type: 'chi', tiles: parseTileCodes('1m 2m 3m'), concealed: false },
         { type: 'pong', tiles: parseTileCodes('5m 5m 5m'), concealed: false },
         { type: 'pong', tiles: parseTileCodes('8m 8m 8m'), concealed: false },
       ];
-      const hand2 = parseTileCodes('2m 3m 4m 2z 2z');
-      const rEnough = scoreHand(hand2, melds2, makeCtx('4m', { isSelfDraw: false, flowerCount: 2 }));
-      expect(rEnough.baseFan).toBe(6); // pure 混一色
-      expect(rEnough.flowerFan).toBe(2);
-      expect(rEnough.totalFan).toBe(8);
-      expect(rEnough.meetsMinimum).toBe(true);
+      const hand6 = parseTileCodes('2m 3m 4m 2z 2z');
 
-      const rShort = scoreHand(hand2, melds2, makeCtx('4m', { isSelfDraw: false, flowerCount: 1 }));
-      expect(rShort.baseFan).toBe(6);
-      expect(rShort.flowerFan).toBe(1);
-      expect(rShort.totalFan).toBe(7);
-      expect(rShort.meetsMinimum).toBe(false);
+      // 6 base fan + 2 flowers (or even 4 flowers!) STILL does NOT meet 8-fan minimum, and flowers are not added
+      const rNotEnough2 = scoreHand(hand6, melds6, makeCtx('4m', { isSelfDraw: false, flowerCount: 2 }));
+      expect(rNotEnough2.baseFan).toBe(6);
+      expect(rNotEnough2.flowerFan).toBe(0);
+      expect(rNotEnough2.totalFan).toBe(6);
+      expect(rNotEnough2.meetsMinimum).toBe(false);
+      expect(rNotEnough2.fans.map((f) => f.id)).not.toContain('hua_pai');
+
+      const rNotEnough4 = scoreHand(hand6, melds6, makeCtx('4m', { isSelfDraw: false, flowerCount: 4 }));
+      expect(rNotEnough4.baseFan).toBe(6);
+      expect(rNotEnough4.flowerFan).toBe(0);
+      expect(rNotEnough4.totalFan).toBe(6);
+      expect(rNotEnough4.meetsMinimum).toBe(false);
+
+      // 8 base fan (混一色 6 + 箭刻 2) + 2 flowers -> meets minimum AND adds +2 flower fan (total = 10)
+      const melds8: SimpleMeld[] = [
+        { type: 'chi', tiles: parseTileCodes('1m 2m 3m'), concealed: false },
+        { type: 'pong', tiles: parseTileCodes('5m 5m 5m'), concealed: false },
+        { type: 'pong', tiles: parseTileCodes('5z 5z 5z'), concealed: false },
+      ];
+      const rEnough = scoreHand(hand6, melds8, makeCtx('4m', { isSelfDraw: false, flowerCount: 2 }));
+      expect(rEnough.baseFan).toBe(8);
+      expect(rEnough.flowerFan).toBe(2);
+      expect(rEnough.totalFan).toBe(10);
+      expect(rEnough.meetsMinimum).toBe(true);
+      expect(rEnough.fans.map((f) => f.id)).toContain('hua_pai');
     });
   });
 

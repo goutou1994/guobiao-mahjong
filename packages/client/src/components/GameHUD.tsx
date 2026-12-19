@@ -323,7 +323,7 @@ export const GameHUD: React.FC = () => {
               <span className="text-[#fae2a3] font-bold">余牌 {gameState.wallRemaining}</span>
               <span className="hidden lg:inline text-[#d4a955]/45">|</span>
               <span className="hidden lg:inline text-[11px] text-[#9bb6de]">
-                {gameState.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} · 8番起和(含花)
+                {gameState.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} · 8番起和(不含花)
               </span>
             </div>
           )}

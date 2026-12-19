@@ -80,11 +80,11 @@ export interface FanScoreResult {
   valid: boolean;
   /** Pattern fan (excluding flowers) */
   baseFan: number;
-  /** Flower fan (1 per flower tile) */
+  /** Applied flower fan (1 per flower tile, only added when baseFan >= 8) */
   flowerFan: number;
-  /** Total fan = baseFan + flowerFan (flowers count toward 8-fan minimum) */
+  /** Total fan = baseFan + flowerFan (flowers do NOT count toward 8-fan minimum) */
   totalFan: number;
-  /** Whether totalFan >= 8 */
+  /** Whether baseFan >= 8 (excluding flower tiles) */
   meetsMinimum: boolean;
   fans: MatchedFan[];
   handType: 'standard' | 'seven_pairs' | 'thirteen_orphans' | 'knitted_honors' | 'knitted_straight' | 'invalid';

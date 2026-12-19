@@ -99,7 +99,7 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
         }
       }
     }
-    // Live hand analysis also reports confirmed fan including flowers
+    // Live hand analysis reports confirmed base fan EXCLUDING flowers (flowers only add after reaching 8 fan)
     const live = analyzeCurrentHand({
       concealed: hand14,
       melds: [],
@@ -109,7 +109,8 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
       visibleCounts: visible,
     });
     expect(live.flowerCount).toBe(2);
-    expect(live.confirmedFanTotal).toBeGreaterThanOrEqual(4); // 门前清(2) + 花牌(2)
+    expect(live.confirmedFanTotal).toBe(2); // 门前清(2) only; flowers do not count toward 8-fan minimum
+    expect(live.neededForEight).toBe(6);
   });
 
   it('generates structured Chinese LLM advisor prompt with all required sections', () => {
@@ -218,7 +219,7 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
     };
 
     const prompt = generateAdvisorPrompt(mockState);
-    expect(prompt).toContain('8 番起和，且花牌计入 8 番起和番数');
+    expect(prompt).toContain('8 番起和，花牌不计入 8 番起和门槛');
     expect(prompt).toContain('普通包铳模式');
     expect(prompt).toContain('一万');
     expect(prompt).toContain('红中');
@@ -228,16 +229,15 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
   });
 
   it('detects 和绝张 (+4 fan) in findTenpaiWaits and excludes impossible 5th-copy waits', () => {
-    // Open pong of 5z (箭刻 2) + 234m + 567p + 78s waiting on 6s/9s, pair 8m
-    // Normally 箭刻(2) + 缺? (0) = 2 fan, plus 2 flowers = 4 fan (< 8).
-    // If 3 copies of 9s are already publicly discarded, winning on 9s adds 和绝张 (+4) -> 8 fan!
+    // Open pong of 5z (箭刻 2) + open pong of 1z (圈风刻 2) + 234p + 78s + 88p (missing 万 -> 缺一门 1)
+    // Normally 箭刻(2) + 圈风刻(2) + 缺一门(1) = 5 base fan (< 8 even with 2 flowers!).
+    // If 3 copies of 9s are already publicly discarded, winning on 9s adds 和绝张 (+4) -> 9 base fan + 2 flowers = 11!
     const melds = [
       { type: 'pong' as const, tiles: parseTileCodes('5z 5z 5z'), concealed: false },
-      { type: 'pong' as const, tiles: parseTileCodes('3m 3m 3m'), concealed: false },
+      { type: 'pong' as const, tiles: parseTileCodes('1z 1z 1z'), concealed: false },
     ];
-    // Hand: 3m 4m 5m 6m 7s 8s 9s? Let's test both 和绝张 and 4-copy exclusion:
-    // Hand13 (7 tiles + 2 melds = 13): 2p 3p 4p 7s 8s 8m 8m -> waits on 6s and 9s
-    const hand13 = parseTileCodes('2p 3p 4p 7s 8s 8m 8m');
+    // Hand13 (7 tiles + 2 melds = 13): 2p 3p 4p 7s 8s 8p 8p -> waits on 6s and 9s
+    const hand13 = parseTileCodes('2p 3p 4p 7s 8s 8p 8p');
     const visible = buildVisibleCounts(
       hand13,
       melds.map((m) => m.tiles),
@@ -250,11 +250,17 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
       visibleCounts: visible,
     });
 
+    const wait6s = waits.find((w) => w.tileKind === codeToTileKind('6s'))!;
+    expect(wait6s).toBeDefined();
+    expect(wait6s.meetsMinimumDiscard).toBe(false); // 5 base fan < 8 even with 2 flowers
+    expect(wait6s.discardScore.totalFan).toBe(5); // flowers not added before reaching 8 base fan
+
     const wait9s = waits.find((w) => w.tileKind === codeToTileKind('9s'))!;
     expect(wait9s).toBeDefined();
     expect(wait9s.remainingCount).toBe(1);
     expect(wait9s.discardScore.fans.map((f) => f.id)).toContain('he_jue_zhang');
-    expect(wait9s.meetsMinimumDiscard).toBe(true); // 箭刻(2) + 和绝张(4) + 花(2) = 8!
+    expect(wait9s.meetsMinimumDiscard).toBe(true); // 箭刻(2) + 圈风刻(2) + 缺一门(1) + 和绝张(4) = 9 base fan!
+    expect(wait9s.discardScore.totalFan).toBe(11); // 9 base + 2 flowers = 11!
 
     // Also verify 4-copy exclusion across melds + concealed:
     // Meld pong 3m (3 copies) + hand 3m 4m 5m 6m 2p 3p 4p 7s 8s 9s -> 3m MUST NOT appear in waits!
@@ -675,10 +681,10 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
     expect(liveDead.waits).toEqual([]);
 
     // 2. Route 0 recognizes direct self-Hu enabled by 和绝张 (+4 fan) from visibleCounts
-    // Open pong 5z (箭刻 2) + open pong 3m + 234p + 789s + 88m (self-draw 9s as 4th copy -> 箭刻2 + 和绝张4 + 自摸1 + 花1 = 8!)
+    // Open pong 5z (箭刻 2) + open pong 9m (幺九刻 1) + 234p + 789s + 88m (self-draw 9s as 4th copy -> 箭刻2 + 幺九刻1 + 和绝张4 + 自摸1 = 8 base + 1 flower = 9!)
     const meldsJue = [
       { type: 'pong' as const, tiles: parseTileCodes('5z 5z 5z'), concealed: false },
-      { type: 'pong' as const, tiles: parseTileCodes('3m 3m 3m'), concealed: false },
+      { type: 'pong' as const, tiles: parseTileCodes('9m 9m 9m'), concealed: false },
     ];
     const handJue14 = parseTileCodes('2p 3p 4p 7s 8s 9s 8m 8m');
     const visJue = buildVisibleCounts(
@@ -696,7 +702,7 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
       drawnTile: codeToTileKind('9s'),
     });
     expect(routesJue[0].id).toBe('direct_self_hu');
-    expect(routesJue[0].estimatedFan).toBe(8);
+    expect(routesJue[0].estimatedFan).toBe(9);
 
     // 3. 三色三步高 (6) + open 箭刻 (2) = 8 fan -> tagged 稳达8番 (NOT 6 fan!)
     const openDragon = [{ type: 'pong' as const, tiles: parseTileCodes('5z 5z 5z'), concealed: false }];

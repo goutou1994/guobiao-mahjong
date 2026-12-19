@@ -632,7 +632,7 @@ httpServer.listen(port, host, () => {
     }
   }
   console.log(
-    `  默认配置: 8番起和(含花牌) | 花牌:${engine.config.enableFlowers ? '开' : '关'} | 计分:${engine.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} | 出牌:${engine.config.turnTimeoutSec || '不限时'}s | 响应:${engine.config.claimTimeoutSec || '不限时'}s${gmMode ? ' | [GM 调试模式已开启]' : ''}`
+    `  默认配置: 8番起和(花牌不计起和) | 花牌:${engine.config.enableFlowers ? '开' : '关'} | 计分:${engine.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} | 出牌:${engine.config.turnTimeoutSec || '不限时'}s | 响应:${engine.config.claimTimeoutSec || '不限时'}s${gmMode ? ' | [GM 调试模式已开启]' : ''}`
   );
   console.log('======================================================\n');
 });
