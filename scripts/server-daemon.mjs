@@ -111,6 +111,8 @@ function parseStartOptions(rawArgs) {
   args = buildFlag.remaining;
   const newSecretFlag = extractBooleanFlag(args, '--new-secret');
   args = newSecretFlag.remaining;
+  const revokeAllFlag = extractBooleanFlag(args, '--revoke-all');
+  args = revokeAllFlag.remaining;
   const noInviteFlag = extractBooleanFlag(args, '--no-invite');
   args = noInviteFlag.remaining;
   const inviteSecretOpt = extractOption(args, '--invite-secret');
@@ -134,6 +136,7 @@ function parseStartOptions(rawArgs) {
     dataDir,
     forceBuild: buildFlag.present,
     newSecret: newSecretFlag.present,
+    revokeAll: revokeAllFlag.present,
     noInvite: noInviteFlag.present,
     explicitInviteSecret: inviteSecretOpt.value?.trim() || undefined,
     serverArgs,
@@ -202,9 +205,12 @@ function printServerSummary(paths, watchdog, runtime, heading) {
         );
       }
       const ttlLabel = runtime.ttlMinutes > 0 ? `${runtime.ttlMinutes} 分钟` : '永不过期（房主可在大厅手动换链）';
+      const sessionLabel =
+        runtime.sessionHours > 0 ? `${runtime.sessionHours} 小时` : '永久通行（重启/更新不失效）';
       const capLabel =
         runtime.maxActivations > 0 ? `最多 ${runtime.maxActivations} 台设备` : '不限设备数';
-      console.log(`  链接策略: 有效期 ${ttlLabel} | 激活上限 ${capLabel}`);
+      console.log(`  链接策略: 链接有效期 ${ttlLabel} | 激活上限 ${capLabel}`);
+      console.log(`  设备凭证: 已点击过邀请链接的好友 ${sessionLabel}`);
     } else {
       console.log('  安全门禁: 未开启（开放直连模式）');
       for (const url of runtime.addresses ?? []) {
@@ -227,10 +233,12 @@ function printServerSummary(paths, watchdog, runtime, heading) {
   console.log(`  密钥文件: ${paths.inviteStateFile}`);
   console.log('--------------------------------------------------------------');
   console.log('  常用命令:');
+  console.log('    一键拉代码更新重启: ./scripts/server.sh update');
   console.log('    查看状态与邀请链接: ./scripts/server.sh info');
   console.log('    实时查看服务日志:   ./scripts/server.sh logs -f');
   console.log('    重启（保留原密钥）: ./scripts/server.sh restart');
-  console.log('    重启并更换新密钥:   ./scripts/server.sh restart --new-secret');
+  console.log('    换新链接(保留老友): ./scripts/server.sh restart --new-secret');
+  console.log('    重置全部设备凭证:   ./scripts/server.sh restart --revoke-all');
   console.log('    停止守护与服务:     ./scripts/server.sh stop');
   console.log('==============================================================\n');
 }
@@ -454,9 +462,22 @@ async function cmdStart(rawArgs) {
 
   ensureBuilt(opts.forceBuild);
 
-  if (opts.newSecret) {
+  if (opts.revokeAll) {
     removeFileSafe(paths.inviteStateFile);
-    console.log('[mahjong-daemon] 已清除旧密钥文件，本次启动将生成全新邀请密钥。');
+    console.log('[mahjong-daemon] 已重置全部密钥与设备会话凭证，所有设备需重新点击新邀请链接。');
+  } else if (opts.newSecret && !opts.noInvite) {
+    // Rotate ONLY the inviteToken while preserving signingKey so already-invited friends keep permanent access
+    const existingState = readJsonSafe(paths.inviteStateFile);
+    writeJsonAtomic(paths.inviteStateFile, {
+      inviteToken: crypto.randomBytes(24).toString('base64url'),
+      signingKey:
+        typeof existingState?.signingKey === 'string' && existingState.signingKey.trim().length > 0
+          ? existingState.signingKey.trim()
+          : crypto.randomBytes(32).toString('base64url'),
+      createdAt: Date.now(),
+      expiresAt: null,
+    });
+    console.log('[mahjong-daemon] 已生成全新邀请链接（已激活的老好友通行证保持有效）。');
   }
 
   if (opts.explicitInviteSecret && !opts.noInvite) {
@@ -472,10 +493,10 @@ async function cmdStart(rawArgs) {
     });
   }
 
-  // Save launch options for convenient `restart` without retyping all flags
+  // Save launch options for convenient `restart` / `update` without retyping all flags
   // Strip one-shot flags and explicit --invite-secret (already persisted in invite-state.json so lobby rotations are preserved)
   const sanitizedSavedArgs = extractOption(
-    rawArgs.filter((a) => a !== '--new-secret' && a !== '--build'),
+    rawArgs.filter((a) => a !== '--new-secret' && a !== '--revoke-all' && a !== '--build'),
     '--invite-secret'
   ).remaining;
   writeJsonAtomic(paths.lastArgsFile, {
@@ -634,9 +655,9 @@ async function cmdRestart(rawArgs) {
 
   await cmdStop(dataDirOpt.value ? ['--data-dir', dataDirOpt.value] : []);
 
-  // If user didn't pass custom server args (only maybe --new-secret / --build / --data-dir),
+  // If user didn't pass custom server args (only maybe --new-secret / --revoke-all / --build / --data-dir),
   // reuse previously saved server args so `restart` preserves port/public-url/rules!
-  const controlFlags = new Set(['--new-secret', '--build']);
+  const controlFlags = new Set(['--new-secret', '--revoke-all', '--build']);
   const extraFlags = dataDirOpt.remaining.filter((a) => !controlFlags.has(a));
   let startArgs = [...rawArgs];
   if (extraFlags.length === 0) {
@@ -650,6 +671,72 @@ async function cmdRestart(rawArgs) {
   }
 
   await cmdStart(startArgs);
+}
+
+function runStepOrExit(cmd, args, label) {
+  console.log(`[mahjong-daemon] ${label}...`);
+  const res = spawnSync(cmd, args, { cwd: ROOT_DIR, stdio: 'inherit' });
+  if (res.status !== 0) {
+    console.error(`[mahjong-daemon] ${label}失败（退出码 ${res.status ?? 1}），旧服务未受影响。`);
+    process.exit(res.status || 1);
+  }
+}
+
+async function cmdUpdate(rawArgs) {
+  let args = [...rawArgs];
+  const dataDirOpt = extractOption(args, '--data-dir');
+  args = dataDirOpt.remaining;
+  const forceInstallFlag = extractBooleanFlag(args, '--install');
+  args = forceInstallFlag.remaining;
+  const noPullFlag = extractBooleanFlag(args, '--no-pull');
+  args = noPullFlag.remaining;
+
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+
+  const getHead = () => {
+    const res = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT_DIR, encoding: 'utf8' });
+    return res.status === 0 ? res.stdout.trim() : null;
+  };
+
+  const oldHead = getHead();
+  if (!noPullFlag.present) {
+    runStepOrExit('git', ['pull', '--ff-only'], '正在拉取最新代码 (git pull --ff-only)');
+  }
+  const newHead = getHead();
+
+  // Automatically run npm install if package.json / package-lock.json changed, or --install passed, or node_modules missing
+  let needInstall = forceInstallFlag.present || !fs.existsSync(path.join(ROOT_DIR, 'node_modules'));
+  if (!needInstall && oldHead && newHead && oldHead !== newHead) {
+    const diffRes = spawnSync('git', ['diff', '--name-only', oldHead, newHead], {
+      cwd: ROOT_DIR,
+      encoding: 'utf8',
+    });
+    if (diffRes.status === 0) {
+      const changedFiles = diffRes.stdout.split(/\r?\n/);
+      needInstall = changedFiles.some(
+        (f) => f === 'package-lock.json' || f === 'package.json' || f.endsWith('/package.json')
+      );
+    }
+  }
+
+  if (needInstall) {
+    runStepOrExit(npmCmd, ['install'], '检测到依赖变化，正在安装依赖 (npm install)');
+  }
+
+  // Build BEFORE restarting so old server stays online during compilation (~1s switchover downtime)
+  runStepOrExit(npmCmd, ['run', 'build'], '正在重新构建前后端 (npm run build)');
+
+  // Spawn a fresh daemon CLI subprocess to restart so even updates to scripts/server-daemon.mjs take effect immediately
+  const restartArgs = [__filename, 'restart', ...args];
+  if (dataDirOpt.value) {
+    restartArgs.push('--data-dir', dataDirOpt.value);
+  }
+  console.log('[mahjong-daemon] 构建完成，正在无缝重启服务（保留原邀请链接与所有好友永久通行证）...');
+  const restartRes = spawnSync(process.execPath, restartArgs, {
+    cwd: ROOT_DIR,
+    stdio: 'inherit',
+  });
+  process.exit(restartRes.status ?? 0);
 }
 
 function cmdStatus(rawArgs) {
@@ -748,9 +835,10 @@ function printHelp() {
 
 命令:
   start   [参数]    后台启动守护进程与游戏服务，并打印邀请链接（默认开启邀请门禁且持久化密钥）
+  update            一键更新上线：git pull → 自动装依赖 → 构建 → 保留原密钥与老好友凭证平滑重启
   info / status     查看运行状态、重启次数与当前最新的邀请链接
   logs [-f] [-n 60] 查看服务日志（加 -f 实时跟踪）
-  restart [参数]    重启服务（默认沿用上次参数与原邀请密钥；加 --new-secret 更换新密钥）
+  restart [参数]    重启服务（默认沿用上次参数、原邀请链接与老好友凭证）
   stop              停止守护进程与游戏服务（保留持久化密钥）
 
 常用启动参数:
@@ -758,9 +846,11 @@ function printHelp() {
   --host <地址>             指定监听地址（默认 0.0.0.0；配合反代/隧道可设 127.0.0.1）
   --public-url <前缀>       公网访问前缀，启动后直接拼出完整邀请链接（例如 http://1.2.3.4:18888）
   --max-invites <数量>      限制最多可激活的新设备数（例如 --max-invites 6）
-  --invite-ttl <分钟>       链接有效期（守护脚本默认 0 = 永不过期，可在大厅随时手动换链）
+  --invite-ttl <分钟>       邀请链接有效期（守护脚本默认 0 = 永不过期，可在大厅随时手动换链）
+  --session-hours <小时>    已激活设备通行证有效期（默认 0 = 永久通行，每次访问自动续期）
   --invite-secret <密钥>    手动指定固定邀请密钥
-  --new-secret              强制弃用旧持久化密钥并生成全新密钥
+  --new-secret              更换新的邀请链接（已点击过旧链接的老好友继续永久通行）
+  --revoke-all              重置全部密钥与设备凭证（踢出所有旧设备，所有人需重新点新链接）
   --no-invite               关闭邀请门禁（局域网开放直连）
   --build                   启动前强制重新执行 npm run build
   --data-dir <目录>         自定义 PID/日志/密钥持久化目录（默认 .mahjong-server）
@@ -769,6 +859,7 @@ function printHelp() {
 
 示例:
   ./scripts/server.sh start --port 18888 --public-url http://1.2.3.4:18888 --max-invites 6
+  ./scripts/server.sh update
   ./scripts/server.sh info
   ./scripts/server.sh restart --new-secret
   ./scripts/server.sh stop
@@ -799,6 +890,9 @@ async function main() {
       break;
     case 'restart':
       await cmdRestart(rest);
+      break;
+    case 'update':
+      await cmdUpdate(rest);
       break;
     case 'status':
     case 'info':

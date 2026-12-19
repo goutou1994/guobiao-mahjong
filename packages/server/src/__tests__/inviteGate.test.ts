@@ -527,4 +527,38 @@ describe('InviteGate (invite-link gatekeeper)', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('grants permanent sliding session access by default (sessionHours = 0) across restarts and link rotations', async () => {
+    let now = 1_700_000_000_000;
+    const gate = new InviteGate({
+      enabled: true,
+      secret: 'perm-invite',
+      now: () => now,
+    });
+    expect(gate.sessionHours).toBe(0);
+
+    const srv = await startGateTestServer(gate);
+    servers.push(srv);
+
+    // Redeem invite once -> receives permanent cookie with 400-day Max-Age
+    const { postRes } = await redeemInvite(srv.baseUrl, 'perm-invite');
+    expect(postRes.status).toBe(204);
+    const setCookie = postRes.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain('Max-Age=34560000');
+    const cookiePair = extractCookiePair(setCookie);
+    expect(cookiePair.split('.')[1]).toBe('0');
+
+    // Forged permanent cookie must still be rejected
+    expect(gate.verifySessionCookieValue('forgedDevice.0.fakeSig')).toBe(false);
+
+    // Advance clock by 2 years + rotate invite link -> existing friend STILL accesses `/` seamlessly
+    now += 730 * 24 * 3600 * 1000;
+    gate.rotateInvite();
+
+    const homeRes = await fetch(`${srv.baseUrl}/`, { headers: { Cookie: cookiePair } });
+    expect(homeRes.status).toBe(200);
+    // Sliding renewal refreshes the browser's 400-day Max-Age on navigation to `/`
+    expect(homeRes.headers.get('set-cookie')).toContain('Max-Age=34560000');
+    expect(homeRes.headers.get('set-cookie')).toContain(cookiePair);
+  });
 });

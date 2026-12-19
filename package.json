@@ -14,6 +14,7 @@
     "start": "node packages/server/dist/index.js",
     "start:gm": "node packages/server/dist/index.js --gm",
     "daemon:start": "node scripts/server-daemon.mjs start",
+    "daemon:update": "node scripts/server-daemon.mjs update",
     "daemon:stop": "node scripts/server-daemon.mjs stop",
     "daemon:restart": "node scripts/server-daemon.mjs restart",
     "daemon:status": "node scripts/server-daemon.mjs status",

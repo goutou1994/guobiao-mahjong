@@ -67,7 +67,11 @@ npm run dev:gm
 
 内置了跨平台后台守护脚本（`scripts/server.sh` / `scripts/server-daemon.mjs`），开箱即用：
 - **后台常驻 + 自动拉起**：脱离终端在后台运行（忽略 `SIGHUP`，断开 SSH 不会退出），若游戏服务异常崩溃会自动退避重启。
-- **异常重启不换密钥**：自动将邀请密钥与会话签名密钥持久化到 `.mahjong-server/invite-state.json`（`0600` 权限，已加入 `.gitignore`）。服务崩溃自动重启或手动 `restart` 时**沿用原邀请链接，已登录好友的 Cookie 凭证也不会失效**；若房主在游戏大厅点击「更换链接」，也会同步更新持久化密钥。
+- **异常重启 / 频繁更新不换密钥、不踢老好友**：
+  - 自动将邀请密钥与会话签名密钥持久化到 `.mahjong-server/invite-state.json`（`0600` 权限，已加入 `.gitignore`）。
+  - 好友**只需点击一次邀请链接**，浏览器就会获得**永久通行证**（服务端永不过期 + 浏览器 400 天 `HttpOnly` Cookie 并在每次打开页面时自动续期）。
+  - 以后你一天拉代码更新、重启服务器 5 次，或者服务崩溃自动拉起，**都不需要重发邀请链接，老好友刷新页面就能继续玩**。
+- **一键更新上线**：服务器无需手动停服或敲多条命令，直接执行 `./scripts/server.sh update` 即可自动 `git pull` → 按需 `npm install` → 后台构建 → 保留密钥无缝重启。
 - **启动自动打印完整邀请链接**：首次未构建时会自动执行 `npm run build`，待端口监听就绪后直接输出邀请密钥、完整链接、PID 与日志路径。
 
 ```bash
@@ -76,21 +80,29 @@ npm install
 chmod +x scripts/server.sh
 ./scripts/server.sh start --port 18888 --public-url http://<你的服务器公网IP>:18888 --max-invites 6
 
+# 日常更新项目：一键拉取最新提交、重新构建并无缝重启（保留原邀请链接与所有老好友永久通行证）
+./scripts/server.sh update
+
 # 随时重新查看运行状态、重启次数与当前最新邀请链接
 ./scripts/server.sh info
 
 # 查看日志（-f 实时跟踪）
 ./scripts/server.sh logs -f
 
-# 重启服务（默认沿用上次参数与原密钥；加 --new-secret 强制更换全新密钥）
+# 手动重启（默认沿用上次参数、原邀请链接与老好友凭证）
 ./scripts/server.sh restart
+
+# 仅更换新的邀请链接（旧链接失效，但已点过旧链接的老好友继续永久通行）
 ./scripts/server.sh restart --new-secret
+
+# 紧急重置：更换链接并注销全部已激活设备（所有人都需要重新点击新邀请链接）
+./scripts/server.sh restart --revoke-all
 
 # 停止守护进程与游戏服务（保留持久化密钥）
 ./scripts/server.sh stop
 ```
 
-> Windows 或任意平台也可用 npm 命令操作：`npm run daemon:start -- --port 18888`、`npm run daemon:info`、`npm run daemon:logs`、`npm run daemon:restart`、`npm run daemon:stop`。
+> Windows 或任意平台也可用 npm 命令操作：`npm run daemon:start -- --port 18888`、`npm run daemon:update`、`npm run daemon:info`、`npm run daemon:logs`、`npm run daemon:restart`、`npm run daemon:stop`。
 
 #### 私密邀请门禁说明（默认由守护脚本自动开启）
 
@@ -135,7 +147,8 @@ npm start -- --port 18888 --invite --max-invites 6 --invite-ttl 720
 | `--invite` | `INVITE_MODE=true` | 关闭 | 开启邀请链接门禁（局域网默认关闭） |
 | `--host` | `HOST` | `0.0.0.0` | 监听地址（配合隧道/反代时设为 `127.0.0.1`） |
 | `--invite-secret` | `INVITE_SECRET` | 启动随机生成 | 指定固定邀请密钥（设置后自动开启门禁） |
-| `--invite-ttl` | `INVITE_TTL_MINUTES` | `720`（12小时） | 邀请链接有效期（分钟，`0` 表示永不过期） |
+| `--invite-ttl` | `INVITE_TTL_MINUTES` | `720`（守护脚本默认 `0`） | 邀请链接有效期（分钟，`0` 表示永不过期） |
+| `--session-hours` | `INVITE_SESSION_HOURS` | `0`（永久通行） | 已激活设备通行证有效期（小时，`0` = 永久有效 + 每次访问自动续期） |
 | `--max-invites` | `MAX_INVITES` | `0`（不限） | 当前邀请链接最多可激活的新设备数（推荐设为 `6`） |
 | `--public-url` | `PUBLIC_URL` | 无 | 可选公网前缀（用于启动日志直接拼出完整链接） |
 

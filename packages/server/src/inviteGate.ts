@@ -9,7 +9,8 @@ import type { InviteGateView } from '@mahjong/shared';
 export const INVITE_COOKIE_NAME = 'mcr_gate';
 
 const DEFAULT_TTL_MINUTES = 720; // 12 hours
-const DEFAULT_SESSION_HOURS = 24;
+const DEFAULT_SESSION_HOURS = 0; // 0 = permanent (browser 400-day sliding cookie, survives restarts when signingKey is persisted)
+const PERMANENT_COOKIE_MAX_AGE_SEC = 400 * 24 * 3600; // 400 days (browser maximum per RFC 6265bis)
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const CONSUMED_CHALLENGE_MAX_ENTRIES = 2048;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -45,7 +46,7 @@ export interface InviteGateOptions {
   ttlMinutes?: number;
   /** Max new devices that can activate the current invite link (0 = unlimited) */
   maxActivations?: number;
-  /** Issued session cookie lifetime in hours (default 24) */
+  /** Issued session cookie lifetime in hours (0 = permanent with 400-day sliding cookie, default 0) */
   sessionHours?: number;
   /** Injectable clock for deterministic testing */
   now?: () => number;
@@ -228,7 +229,7 @@ export class InviteGate {
         : 0;
     this.sessionHours =
       options.sessionHours !== undefined && Number.isFinite(options.sessionHours)
-        ? Math.max(1, Math.floor(options.sessionHours))
+        ? Math.max(0, Math.floor(options.sessionHours))
         : DEFAULT_SESSION_HOURS;
 
     const trimmedSecret = typeof options.secret === 'string' ? options.secret.trim() : '';
@@ -313,7 +314,7 @@ export class InviteGate {
 
   public createSessionCookieValue(): string {
     const deviceId = generateRandomToken(12);
-    const expiresAt = this.now() + this.sessionHours * 3600 * 1000;
+    const expiresAt = this.sessionHours > 0 ? this.now() + this.sessionHours * 3600 * 1000 : 0;
     const payload = `${deviceId}.${expiresAt}`;
     const sig = crypto.createHmac('sha256', this.signingKey).update(payload).digest('base64url');
     return `${payload}.${sig}`;
@@ -328,7 +329,7 @@ export class InviteGate {
     if (!/^\d+$/.test(expRaw)) return false;
 
     const expiresAt = Number(expRaw);
-    if (!Number.isSafeInteger(expiresAt) || expiresAt <= this.now()) {
+    if (!Number.isSafeInteger(expiresAt) || (expiresAt !== 0 && expiresAt <= this.now())) {
       return false;
     }
 
@@ -347,7 +348,8 @@ export class InviteGate {
   }
 
   public buildSetCookieHeader(cookieValue: string, isHttps: boolean): string {
-    const maxAgeSec = this.sessionHours * 3600;
+    const maxAgeSec =
+      this.sessionHours > 0 ? this.sessionHours * 3600 : PERMANENT_COOKIE_MAX_AGE_SEC;
     const attrs = [
       `${INVITE_COOKIE_NAME}=${cookieValue}`,
       'Path=/',
@@ -646,6 +648,17 @@ export class InviteGate {
 
       // All other HTTP routes require a valid signed session cookie
       if (this.verifyCookieHeader(req.headers.cookie)) {
+        // In permanent session mode (sessionHours === 0), refresh the browser's 400-day cookie
+        // on page navigation to `/` so returning friends keep access indefinitely (and old finite cookies upgrade cleanly).
+        if (this.sessionHours === 0 && req.method === 'GET' && req.path === '/') {
+          const cookies = parseCookies(req.headers.cookie);
+          const existing = cookies[INVITE_COOKIE_NAME];
+          const refreshed =
+            existing && existing.split('.')[1] === '0'
+              ? existing
+              : this.createSessionCookieValue();
+          res.setHeader('Set-Cookie', this.buildSetCookieHeader(refreshed, isHttpsRequest(req)));
+        }
         next();
         return;
       }

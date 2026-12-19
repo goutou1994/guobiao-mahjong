@@ -28,6 +28,7 @@ function parseCliAndEnvConfig(): {
   inviteStateFile?: string;
   runtimeInfoFile?: string;
   inviteTtlMinutes?: number;
+  inviteSessionHours?: number;
   maxInvites?: number;
   publicUrl?: string;
   roomConfig: Partial<RoomConfig>;
@@ -63,6 +64,7 @@ function parseCliAndEnvConfig(): {
     process.env.INVITE_MODE === '1' ||
     Boolean(inviteSecret);
   const inviteTtlRaw = getArg('--invite-ttl') ?? process.env.INVITE_TTL_MINUTES;
+  const inviteSessionHoursRaw = getArg('--session-hours') ?? process.env.INVITE_SESSION_HOURS;
   const maxInvitesRaw = getArg('--max-invites') ?? process.env.MAX_INVITES;
   const publicUrlRaw = (getArg('--public-url') ?? process.env.PUBLIC_URL)?.trim();
   const publicUrl = publicUrlRaw ? publicUrlRaw.replace(/\/+$/, '') : undefined;
@@ -90,6 +92,8 @@ function parseCliAndEnvConfig(): {
 
   const inviteTtlMinutes =
     inviteTtlRaw !== undefined ? parseCliInt(inviteTtlRaw, 0, 43200, 720) : undefined;
+  const inviteSessionHours =
+    inviteSessionHoursRaw !== undefined ? parseCliInt(inviteSessionHoursRaw, 0, 87600, 0) : undefined;
   const maxInvites =
     maxInvitesRaw !== undefined ? parseCliInt(maxInvitesRaw, 0, 500, 0) : undefined;
 
@@ -102,6 +106,7 @@ function parseCliAndEnvConfig(): {
     inviteStateFile,
     runtimeInfoFile,
     inviteTtlMinutes,
+    inviteSessionHours,
     maxInvites,
     publicUrl,
     roomConfig,
@@ -133,6 +138,7 @@ const {
   inviteStateFile,
   runtimeInfoFile,
   inviteTtlMinutes,
+  inviteSessionHours,
   maxInvites,
   publicUrl,
   roomConfig,
@@ -155,6 +161,7 @@ const inviteGate = new InviteGate({
   persistedCreatedAt: reusingPersistedToken ? persistedInviteState?.createdAt : undefined,
   persistedExpiresAt: reusingPersistedToken ? persistedInviteState?.expiresAt : undefined,
   ttlMinutes: inviteTtlMinutes,
+  sessionHours: inviteSessionHours,
   maxActivations: maxInvites,
 });
 
@@ -192,6 +199,7 @@ function writeRuntimeInfo(): void {
       invitePath,
       inviteUrls,
       ttlMinutes: inviteGate.ttlMinutes,
+      sessionHours: inviteGate.sessionHours,
       expiresAt: inviteGate.getExpiresAt(),
       maxActivations: inviteGate.maxActivations,
       gmMode,
@@ -791,9 +799,10 @@ httpServer.listen(port, host, () => {
       console.log(`  邀请路径: ${invitePath}（公网访问请拼为 http://<公网IP>:${port}${invitePath}）`);
     }
     const ttlLabel = inviteGate.ttlMinutes > 0 ? `${inviteGate.ttlMinutes} 分钟` : '永不过期';
+    const sessionLabel = inviteGate.sessionHours > 0 ? `${inviteGate.sessionHours} 小时` : '永久通行（自动续期）';
     const capLabel =
       inviteGate.maxActivations > 0 ? `最多 ${inviteGate.maxActivations} 台设备` : '不限设备数';
-    console.log(`  链接策略: 有效期 ${ttlLabel} | 激活上限 ${capLabel}`);
+    console.log(`  链接策略: 链接有效期 ${ttlLabel} | 已激活设备 ${sessionLabel} | 激活上限 ${capLabel}`);
   } else {
     for (const url of addresses) {
       console.log(`  访问地址: ${url}`);
