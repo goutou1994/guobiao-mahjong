@@ -15,6 +15,7 @@ import {
   getTileBackTexture,
   getTileFaceTexture,
   getTileNormalTexture,
+  prewarmTileThemeTextures,
 } from './tileTextureFactory';
 import { TILE_THEME_MAP, type TileThemeId } from './themes/tileThemeTypes';
 import { createDiscardVfxForTheme, type DiscardVfxInstance } from './DiscardVfxFactory';
@@ -111,13 +112,29 @@ interface DiscardDropAnim {
   targetRotZ: number;
   startTime: number;
   duration: number;
-  clonedMats: THREE.MeshPhysicalMaterial[];
-  restorePairs: Array<{ mesh: THREE.Mesh; originalMat: THREE.Material }>;
+  activeDropMats: THREE.MeshPhysicalMaterial[];
+  restorePairs: Array<{ mesh: THREE.Mesh; originalMat: THREE.Material; part: string }>;
   contactShadowMesh: THREE.Mesh;
   contactShadowMat: THREE.MeshBasicMaterial;
   contactShadowTargetMat: THREE.MeshBasicMaterial;
   vfx: DiscardVfxInstance;
   shouldShowPointerOnEnd: boolean;
+}
+
+interface HighlightableTileRef {
+  obj: THREE.Group;
+  kind: TileKind;
+  seatStyle: { tileTheme: TileThemeId; backColor: string };
+  isLocalHand: boolean;
+  isFlatTable: boolean;
+  tileId?: number;
+  baseY: number;
+  scale: number;
+  shadowMesh?: THREE.Mesh;
+  ivoryMesh: THREE.Mesh;
+  faceMesh?: THREE.Mesh;
+  lastSelected: boolean;
+  lastHighlighted: boolean;
 }
 
 interface WallStackSlot {
@@ -305,6 +322,12 @@ export class MahjongTable3D {
   private wallSeamShadowMat: THREE.MeshBasicMaterial;
   private ivorySelectedMat: THREE.MeshPhysicalMaterial;
   private ivoryHighlightMat: THREE.MeshPhysicalMaterial;
+  // Persistent pre-compiled transparent materials reused by discard drop animations (zero shader compile / clone stall)
+  private dropIvoryMat: THREE.MeshPhysicalMaterial;
+  private dropBackMat: THREE.MeshPhysicalMaterial;
+  private dropFaceMat: THREE.MeshPhysicalMaterial;
+  private dropBackArtMat: THREE.MeshPhysicalMaterial;
+  private dropContactShadowMat: THREE.MeshBasicMaterial;
   private feltMat: THREE.MeshStandardMaterial;
   private woodMat: THREE.MeshPhysicalMaterial;
   private brassMat: THREE.MeshStandardMaterial;
@@ -330,6 +353,7 @@ export class MahjongTable3D {
   private wallBuildKey = '';
   private wallHeadStartStack = 0;
   private handItems: Array<{ obj: THREE.Group; meta: InteractiveTileMeta; targetY: number }> = [];
+  private highlightableTiles: HighlightableTileRef[] = [];
   private handPickMeshes: THREE.Mesh[] = [];
   private tablePickMeshes: THREE.Mesh[] = [];
   private turnIndicators: THREE.Mesh[] = [];
@@ -370,6 +394,9 @@ export class MahjongTable3D {
   private rafId = 0;
   private disposed = false;
   private lastPosBroadcast = 0;
+  private lastBroadcastPositions: HandTileScreenPos[] = [];
+  private readonly tempRotMat = new THREE.Matrix4();
+  private readonly tempProjVec = new THREE.Vector3();
 
   constructor(
     container: HTMLElement,
@@ -526,6 +553,56 @@ export class MahjongTable3D {
       })
     );
 
+    // Pre-allocated transparent materials for discard drop VFX (reused every turn -> zero material.clone() & zero GPU shader compile stalls)
+    const warmFaceTex = getTileFaceTexture(0, initialTileTheme);
+    const warmNormalTex = getTileNormalTexture(0, initialTileTheme);
+    this.dropIvoryMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf0e6d2,
+      normalMap: ivoryNormal,
+      normalScale: new THREE.Vector2(0.18, 0.18),
+      roughness: 0.46,
+      metalness: 0.01,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.36,
+      transparent: true,
+      opacity: 1,
+    });
+    this.dropBackMat = new THREE.MeshPhysicalMaterial({
+      color: 0x16805f,
+      normalMap: ivoryNormal,
+      normalScale: new THREE.Vector2(0.16, 0.16),
+      roughness: 0.34,
+      metalness: 0.02,
+      clearcoat: 0.36,
+      clearcoatRoughness: 0.26,
+      transparent: true,
+      opacity: 1,
+    });
+    this.dropFaceMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: warmFaceTex,
+      normalMap: warmNormalTex,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughness: 0.44,
+      metalness: 0.01,
+      clearcoat: 0.2,
+      clearcoatRoughness: 0.4,
+      transparent: true,
+      opacity: 1,
+    });
+    this.dropBackArtMat = new THREE.MeshPhysicalMaterial({
+      map: warmFaceTex,
+      normalMap: ivoryNormal,
+      normalScale: new THREE.Vector2(0.14, 0.14),
+      roughness: 0.36,
+      metalness: 0.02,
+      clearcoat: 0.3,
+      clearcoatRoughness: 0.28,
+      transparent: true,
+      opacity: 1,
+    });
+    this.dropContactShadowMat = this.contactShadowMat.clone();
+
     const feltPBR = getFeltPBRMaps();
     this.feltMat = new THREE.MeshStandardMaterial({
       map: getFeltTexture(initialTheme),
@@ -564,8 +641,29 @@ export class MahjongTable3D {
     this.scene.add(this.dynamicGroup);
 
     this.applyAOQuality(this.aoQuality);
+    this.precompileDropShaders();
+    prewarmTileThemeTextures(initialTileTheme);
     this.bindEvents();
     this.animate();
+  }
+
+  /** Pre-compiles transparent discard-drop shader programs once at startup so the first discard never stutters */
+  private precompileDropShaders(): void {
+    const warmGroup = new THREE.Group();
+    warmGroup.position.set(0, -10, 0);
+    warmGroup.scale.setScalar(0.001);
+    const m1 = new THREE.Mesh(this.ivoryBodyGeo, this.dropIvoryMat);
+    const m2 = new THREE.Mesh(this.jadeBackGeo, this.dropBackMat);
+    const m3 = new THREE.Mesh(this.facePlateGeo, this.dropFaceMat);
+    const m4 = new THREE.Mesh(this.facePlateGeo, this.dropBackArtMat);
+    warmGroup.add(m1, m2, m3, m4);
+    this.scene.add(warmGroup);
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {
+      // Ignore compile errors in non-standard WebGL environments
+    }
+    this.scene.remove(warmGroup);
   }
 
   /**
@@ -1416,6 +1514,7 @@ if ( uTableGroundAO > 0.001 ) {
         : this.getIvoryBodyMaterial(style.tileTheme);
 
     const ivoryMesh = new THREE.Mesh(this.ivoryBodyGeo, bodyMat);
+    ivoryMesh.name = 'ivory';
     ivoryMesh.castShadow = true;
     ivoryMesh.receiveShadow = true;
     group.add(ivoryMesh);
@@ -1424,6 +1523,7 @@ if ( uTableGroundAO > 0.001 ) {
       this.jadeBackGeo,
       this.getBackCapMaterial(style.tileTheme, style.backColor)
     );
+    backMesh.name = 'back';
     backMesh.castShadow = true;
     backMesh.receiveShadow = true;
     group.add(backMesh);
@@ -1432,6 +1532,7 @@ if ( uTableGroundAO > 0.001 ) {
     const backArtMat = this.getBackArtworkMaterial(style.tileTheme);
     if (backArtMat) {
       const backArtMesh = new THREE.Mesh(this.facePlateGeo, backArtMat);
+      backArtMesh.name = 'backArt';
       backArtMesh.position.z = -(TILE_D / 2 + 0.004);
       backArtMesh.rotation.y = Math.PI;
       backArtMesh.receiveShadow = true;
@@ -1443,6 +1544,7 @@ if ( uTableGroundAO > 0.001 ) {
         this.facePlateGeo,
         this.getFaceMaterial(kind, style.tileTheme, highlighted, selected, isLocalHand)
       );
+      faceMesh.name = 'face';
       faceMesh.position.z = TILE_D / 2 + 0.004;
       faceMesh.receiveShadow = true;
       group.add(faceMesh);
@@ -1503,6 +1605,7 @@ if ( uTableGroundAO > 0.001 ) {
   public setTileTheme(tileTheme: TileThemeId): void {
     if (this.tileTheme === tileTheme) return;
     this.tileTheme = tileTheme;
+    prewarmTileThemeTextures(tileTheme);
     if (this.currentState && !this.openingCeremony) {
       this.rebuildDynamicMeshes();
     }
@@ -1533,8 +1636,76 @@ if ( uTableGroundAO > 0.001 ) {
       this.selectedTileId !== selectedTileId || this.highlightedKind !== highlightedKind;
     this.selectedTileId = selectedTileId;
     this.highlightedKind = highlightedKind;
-    if (changed && this.currentState && !this.openingCeremony) {
-      this.rebuildDynamicMeshes();
+    if (!changed || !this.currentState || this.openingCeremony) return;
+
+    // Fast in-place material & elevation update (< 0.1ms) — never tears down the 3D scene or interrupts discard animations!
+    for (const ref of this.highlightableTiles) {
+      const nextSelected = ref.isLocalHand && ref.tileId !== undefined && ref.tileId === this.selectedTileId;
+      const nextHighlighted =
+        !nextSelected && this.highlightedKind !== null && ref.kind === this.highlightedKind;
+
+      if (nextSelected === ref.lastSelected && nextHighlighted === ref.lastHighlighted) {
+        continue;
+      }
+      ref.lastSelected = nextSelected;
+      ref.lastHighlighted = nextHighlighted;
+
+      const nextIvoryMat = nextSelected
+        ? this.ivorySelectedMat
+        : nextHighlighted
+          ? this.ivoryHighlightMat
+          : this.getIvoryBodyMaterial(ref.seatStyle.tileTheme);
+      const nextFaceMat = ref.faceMesh
+        ? this.getFaceMaterial(
+            ref.kind,
+            ref.seatStyle.tileTheme,
+            nextHighlighted,
+            nextSelected,
+            ref.isLocalHand
+          )
+        : undefined;
+
+      const isDroppingTile =
+        this.activeDrop !== null &&
+        ref.tileId !== undefined &&
+        !ref.isLocalHand &&
+        this.activeDrop.tileId === ref.tileId;
+
+      if (isDroppingTile && this.activeDrop) {
+        for (const pair of this.activeDrop.restorePairs) {
+          if (pair.part === 'ivory') pair.originalMat = nextIvoryMat;
+          else if (pair.part === 'face' && nextFaceMat) pair.originalMat = nextFaceMat;
+        }
+        this.activeDrop.targetY = ref.baseY + (nextHighlighted ? 0.1 : 0);
+        this.activeDrop.contactShadowTargetMat = nextHighlighted
+          ? this.contactShadowLiftedMat
+          : this.contactShadowMat;
+      } else {
+        ref.ivoryMesh.material = nextIvoryMat;
+        if (ref.faceMesh && nextFaceMat) {
+          ref.faceMesh.material = nextFaceMat;
+        }
+        if (ref.isFlatTable) {
+          ref.obj.position.y = ref.baseY + (nextHighlighted ? 0.1 : 0);
+          if (ref.shadowMesh) {
+            ref.shadowMesh.material = nextHighlighted
+              ? this.contactShadowLiftedMat
+              : this.contactShadowMat;
+            ref.shadowMesh.scale.set(
+              TILE_W * ref.scale * (nextHighlighted ? 1.46 : 1.38),
+              TILE_H * ref.scale * (nextHighlighted ? 1.4 : 1.32),
+              1
+            );
+          }
+        }
+      }
+    }
+
+    // Smoothly elevate/lower local hand tiles via the animation loop
+    for (const h of this.handItems) {
+      const isSel = h.meta.tileId === this.selectedTileId;
+      const isHov = h.meta.tileId === this.hoveredTileId;
+      h.targetY = h.meta.baseY + (isSel ? 0.45 : isHov ? 0.2 : 0);
     }
   }
 
@@ -1586,6 +1757,10 @@ if ( uTableGroundAO > 0.001 ) {
     }
 
     this.currentState = state;
+    // Background-warm any player's tile theme so unseen tile kinds never stall on first discard
+    for (const p of state.players) {
+      if (p?.tileTheme) prewarmTileThemeTextures(p.tileTheme);
+    }
     // If an opening ceremony is currently playing and no new gameplay event occurred (e.g. cosmetic update),
     // avoid resetting the in-flight animation.
     if (this.openingCeremony && !this.pendingOpeningStart) {
@@ -1644,8 +1819,6 @@ if ( uTableGroundAO > 0.001 ) {
       }
       drop.contactShadowMesh.material = drop.contactShadowTargetMat;
     }
-    for (const m of drop.clonedMats) m.dispose();
-    drop.contactShadowMat.dispose();
     drop.vfx.group.parent?.remove(drop.vfx.group);
     drop.vfx.dispose();
     this.activeDrop = null;
@@ -1659,7 +1832,7 @@ if ( uTableGroundAO > 0.001 ) {
     drop.vfx.update(
       rawT,
       drop.obj,
-      drop.clonedMats,
+      drop.activeDropMats,
       drop.baseScale,
       drop.targetY,
       drop.targetZ,
@@ -1857,10 +2030,50 @@ if ( uTableGroundAO > 0.001 ) {
     return (drawIdx % 2 === 0 ? slot.worldPosTop : slot.worldPosBottom).clone();
   }
 
+  private registerHighlightableTile(
+    obj: THREE.Group,
+    kind: TileKind,
+    seatStyle: { tileTheme: TileThemeId; backColor: string },
+    isLocalHand: boolean,
+    isFlatTable: boolean,
+    baseY: number,
+    scale: number,
+    lastSelected: boolean,
+    lastHighlighted: boolean,
+    tileId?: number,
+    shadowMesh?: THREE.Mesh
+  ): void {
+    let ivoryMesh: THREE.Mesh | undefined;
+    let faceMesh: THREE.Mesh | undefined;
+    for (const child of obj.children) {
+      if (child instanceof THREE.Mesh) {
+        if (child.name === 'ivory') ivoryMesh = child;
+        else if (child.name === 'face') faceMesh = child;
+      }
+    }
+    if (!ivoryMesh) return;
+    this.highlightableTiles.push({
+      obj,
+      kind,
+      seatStyle,
+      isLocalHand,
+      isFlatTable,
+      tileId,
+      baseY,
+      scale,
+      shadowMesh,
+      ivoryMesh,
+      faceMesh,
+      lastSelected,
+      lastHighlighted,
+    });
+  }
+
   private rebuildDynamicMeshes(): void {
     this.cleanupActiveDrop(false);
     this.dynamicGroup.clear();
     this.handItems = [];
+    this.highlightableTiles = [];
     this.handPickMeshes = [];
     this.tablePickMeshes = [];
     this.latestPointerGroup.visible = false;
@@ -1933,7 +2146,8 @@ if ( uTableGroundAO > 0.001 ) {
 
         const x = riverStartX + col * stepX;
         const z = riverStartZ + row * stepZ;
-        const y = (TILE_D * rScale) / 2 + (isMatch ? 0.1 : 0);
+        const baseY = (TILE_D * rScale) / 2;
+        const y = baseY + (isMatch ? 0.1 : 0);
         tileObj.position.set(x, y, z);
 
         const targetShadowMat = isMatch ? this.contactShadowLiftedMat : this.contactShadowMat;
@@ -1950,6 +2164,19 @@ if ( uTableGroundAO > 0.001 ) {
 
         const meta: InteractiveTileMeta = { role: 'table', tileKind: entry.tile.kind, baseY: y };
         this.tagPickable(tileObj, meta, this.tablePickMeshes);
+        this.registerHighlightableTile(
+          tileObj,
+          entry.tile.kind,
+          seatStyle,
+          false,
+          true,
+          baseY,
+          rScale,
+          false,
+          isMatch,
+          entry.tile.id,
+          shadowMesh
+        );
         seatGroup.add(tileObj);
 
         const isLatestDiscard = Boolean(
@@ -1963,7 +2190,7 @@ if ( uTableGroundAO > 0.001 ) {
           this.latestPointerGroup.position.copy(worldPos);
         }
 
-        // Themed 3D discard VFX (Classic drop / Pikachu lightning / Doraemon door / Peashooter earth / Kirby star!)
+        // Themed 3D discard VFX (reusing pre-compiled transparent drop materials — zero shader compile stall!)
         const now = performance.now();
         if (
           this.pendingDropTileId !== null &&
@@ -1972,23 +2199,46 @@ if ( uTableGroundAO > 0.001 ) {
         ) {
           const vfx = createDiscardVfxForTheme(seatStyle.tileTheme, x, z);
           if (now - this.pendingDropStartTime < vfx.duration) {
-            const clonedMats: THREE.MeshPhysicalMaterial[] = [];
-            const restorePairs: Array<{ mesh: THREE.Mesh; originalMat: THREE.Material }> = [];
-            tileObj.traverse((child) => {
-              if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshPhysicalMaterial) {
-                const orig = child.material;
-                const clone = orig.clone();
-                clone.transparent = true;
-                clone.opacity = 0;
-                child.material = clone;
-                clonedMats.push(clone);
-                restorePairs.push({ mesh: child, originalMat: orig });
+            const activeDropMats: THREE.MeshPhysicalMaterial[] = [];
+            const restorePairs: Array<{ mesh: THREE.Mesh; originalMat: THREE.Material; part: string }> = [];
+            for (const child of tileObj.children) {
+              if (!(child instanceof THREE.Mesh) || !(child.material instanceof THREE.MeshPhysicalMaterial)) {
+                continue;
               }
-            });
+              const orig = child.material;
+              let dropMat: THREE.MeshPhysicalMaterial | null = null;
+              if (child.name === 'ivory') {
+                this.dropIvoryMat.color.copy(orig.color);
+                this.dropIvoryMat.emissive.copy(orig.emissive);
+                this.dropIvoryMat.emissiveIntensity = orig.emissiveIntensity;
+                this.dropIvoryMat.opacity = 0;
+                dropMat = this.dropIvoryMat;
+              } else if (child.name === 'back') {
+                this.dropBackMat.color.copy(orig.color);
+                this.dropBackMat.opacity = 0;
+                dropMat = this.dropBackMat;
+              } else if (child.name === 'face') {
+                this.dropFaceMat.color.copy(orig.color);
+                this.dropFaceMat.map = orig.map;
+                this.dropFaceMat.normalMap = orig.normalMap;
+                this.dropFaceMat.emissive.copy(orig.emissive);
+                this.dropFaceMat.emissiveIntensity = orig.emissiveIntensity;
+                this.dropFaceMat.opacity = 0;
+                dropMat = this.dropFaceMat;
+              } else if (child.name === 'backArt') {
+                this.dropBackArtMat.map = orig.map;
+                this.dropBackArtMat.opacity = 0;
+                dropMat = this.dropBackArtMat;
+              }
+              if (dropMat) {
+                child.material = dropMat;
+                activeDropMats.push(dropMat);
+                restorePairs.push({ mesh: child, originalMat: orig, part: child.name });
+              }
+            }
 
-            const dropShadowMat = targetShadowMat.clone();
-            dropShadowMat.opacity = 0;
-            shadowMesh.material = dropShadowMat;
+            this.dropContactShadowMat.opacity = 0;
+            shadowMesh.material = this.dropContactShadowMat;
 
             vfx.group.userData.excludeFromAO = true;
             vfx.group.traverse((child) => {
@@ -2006,10 +2256,10 @@ if ( uTableGroundAO > 0.001 ) {
               targetRotZ: jitter,
               startTime: this.pendingDropStartTime,
               duration: vfx.duration,
-              clonedMats,
+              activeDropMats,
               restorePairs,
               contactShadowMesh: shadowMesh,
-              contactShadowMat: dropShadowMat,
+              contactShadowMat: this.dropContactShadowMat,
               contactShadowTargetMat: targetShadowMat,
               vfx,
               shouldShowPointerOnEnd: isLatestDiscard,
@@ -2362,24 +2612,37 @@ if ( uTableGroundAO > 0.001 ) {
         const tileObj = this.createTileObject(k, seatStyle, isMatch, false, isHiddenAnKong);
         tileObj.scale.setScalar(mScale);
         tileObj.rotation.x = isHiddenAnKong ? Math.PI / 2 : -Math.PI / 2;
-        const y = (TILE_D * mScale) / 2 + (isMatch ? 0.1 : 0);
+        const baseY = (TILE_D * mScale) / 2;
+        const y = baseY + (isMatch ? 0.1 : 0);
         tileObj.position.set(cursorX, y, zMeld);
 
-        seatGroup.add(
-          this.createContactShadow(
-            TILE_W * mScale * (isMatch ? 1.46 : 1.38),
-            TILE_H * mScale * (isMatch ? 1.4 : 1.32),
-            cursorX,
-            0.004,
-            zMeld,
-            0,
-            isMatch ? this.contactShadowLiftedMat : this.contactShadowMat
-          )
+        const shadowMesh = this.createContactShadow(
+          TILE_W * mScale * (isMatch ? 1.46 : 1.38),
+          TILE_H * mScale * (isMatch ? 1.4 : 1.32),
+          cursorX,
+          0.004,
+          zMeld,
+          0,
+          isMatch ? this.contactShadowLiftedMat : this.contactShadowMat
         );
+        seatGroup.add(shadowMesh);
 
         if (!isHiddenAnKong) {
           const meta: InteractiveTileMeta = { role: 'table', tileKind: k, baseY: y };
           this.tagPickable(tileObj, meta, this.tablePickMeshes);
+          this.registerHighlightableTile(
+            tileObj,
+            k,
+            seatStyle,
+            false,
+            true,
+            baseY,
+            mScale,
+            false,
+            isMatch,
+            undefined,
+            shadowMesh
+          );
         }
         seatGroup.add(tileObj);
         lastPlacedX = cursorX;
@@ -2480,6 +2743,18 @@ if ( uTableGroundAO > 0.001 ) {
         baseY,
       };
       this.tagPickable(tileObj, meta, this.handPickMeshes);
+      this.registerHighlightableTile(
+        tileObj,
+        tile.kind,
+        seatStyle,
+        true,
+        false,
+        baseY,
+        hScale,
+        isSelected,
+        isKindMatch,
+        tile.id
+      );
       seatGroup.add(tileObj);
       this.handItems.push({ obj: tileObj, meta, targetY });
       refs.push({ obj: tileObj });
@@ -2705,7 +2980,7 @@ if ( uTableGroundAO > 0.001 ) {
     }
 
     // Dice tumble animation on round start (mathematically guaranteed never to clip compass plate!)
-    const rotMat = new THREE.Matrix4();
+    const rotMat = this.tempRotMat;
     const shortestAngleLerp = (cur: number, target: number, alpha: number): number => {
       let diff = ((target - cur + Math.PI) % (Math.PI * 2)) - Math.PI;
       if (diff < -Math.PI) diff += Math.PI * 2;
@@ -2779,12 +3054,15 @@ if ( uTableGroundAO > 0.001 ) {
 
   private broadcastHandScreenPositions(): void {
     if (this.openingCeremony || this.handItems.length === 0) {
-      this.callbacks.onHandScreenPositions([]);
+      if (this.lastBroadcastPositions.length > 0) {
+        this.lastBroadcastPositions = [];
+        this.callbacks.onHandScreenPositions([]);
+      }
       return;
     }
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
-    const v = new THREE.Vector3();
+    const v = this.tempProjVec;
     const out: HandTileScreenPos[] = [];
 
     for (const item of this.handItems) {
@@ -2798,6 +3076,25 @@ if ( uTableGroundAO > 0.001 ) {
         y: (-v.y * 0.5 + 0.5) * h,
       });
     }
+
+    // Avoid triggering 11Hz React HUD re-renders when hand tile screen coordinates haven't moved
+    const prev = this.lastBroadcastPositions;
+    let moved = prev.length !== out.length;
+    if (!moved) {
+      for (let i = 0; i < out.length; i++) {
+        if (
+          prev[i].tileId !== out[i].tileId ||
+          Math.abs(prev[i].x - out[i].x) >= 0.5 ||
+          Math.abs(prev[i].y - out[i].y) >= 0.5
+        ) {
+          moved = true;
+          break;
+        }
+      }
+    }
+    if (!moved) return;
+
+    this.lastBroadcastPositions = out;
     this.callbacks.onHandScreenPositions(out);
   }
 
@@ -2819,6 +3116,11 @@ if ( uTableGroundAO > 0.001 ) {
     this.contactShadowMat.dispose();
     this.contactShadowLiftedMat.dispose();
     this.wallSeamShadowMat.dispose();
+    this.dropIvoryMat.dispose();
+    this.dropBackMat.dispose();
+    this.dropFaceMat.dispose();
+    this.dropBackArtMat.dispose();
+    this.dropContactShadowMat.dispose();
     for (const m of this.diceShadowMats) m.dispose();
     for (const r of this.parlorDisposables) r.dispose();
     this.parlorDisposables = [];

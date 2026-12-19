@@ -65,39 +65,43 @@ export function heightCanvasToNormalTexture(
   const outImg = outCtx.createImageData(w, h);
   const dst = outImg.data;
 
-  const sample = (x: number, y: number): number => {
-    const cx = wrapRepeat ? ((x % w) + w) % w : Math.max(0, Math.min(w - 1, x));
-    const cy = wrapRepeat ? ((y % h) + h) % h : Math.max(0, Math.min(h - 1, y));
-    return src[(cy * w + cx) * 4] / 255;
-  };
+  const scale = strength / 255;
+  const wrap = Boolean(wrapRepeat);
+  const wMinus1 = w - 1;
+  const hMinus1 = h - 1;
 
   for (let y = 0; y < h; y++) {
+    const ym1 = y > 0 ? y - 1 : wrap ? hMinus1 : 0;
+    const yp1 = y < hMinus1 ? y + 1 : wrap ? 0 : hMinus1;
+    const rowTop = ym1 * w;
+    const rowMid = y * w;
+    const rowBot = yp1 * w;
+
     for (let x = 0; x < w; x++) {
-      const tl = sample(x - 1, y - 1);
-      const t = sample(x, y - 1);
-      const tr = sample(x + 1, y - 1);
-      const l = sample(x - 1, y);
-      const r = sample(x + 1, y);
-      const bl = sample(x - 1, y + 1);
-      const b = sample(x, y + 1);
-      const br = sample(x + 1, y + 1);
+      const xm1 = x > 0 ? x - 1 : wrap ? wMinus1 : 0;
+      const xp1 = x < wMinus1 ? x + 1 : wrap ? 0 : wMinus1;
+
+      const tl = src[(rowTop + xm1) * 4];
+      const t = src[(rowTop + x) * 4];
+      const tr = src[(rowTop + xp1) * 4];
+      const l = src[(rowMid + xm1) * 4];
+      const r = src[(rowMid + xp1) * 4];
+      const bl = src[(rowBot + xm1) * 4];
+      const b = src[(rowBot + x) * 4];
+      const br = src[(rowBot + xp1) * 4];
 
       // Sobel gradients
-      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
-      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * scale;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * scale;
 
-      let nx = -dx;
-      let ny = dy; // flip Y for OpenGL/Three.js tangent space (+Y = up)
-      let nz = 1.0;
-      const invLen = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
-      nx *= invLen;
-      ny *= invLen;
-      nz *= invLen;
+      const nx = -dx;
+      const ny = dy; // flip Y for OpenGL/Three.js tangent space (+Y = up)
+      const invLen = 1 / Math.sqrt(nx * nx + ny * ny + 1.0);
 
-      const idx = (y * w + x) * 4;
-      dst[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-      dst[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      dst[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      const idx = (rowMid + x) * 4;
+      dst[idx] = (nx * invLen * 127.5 + 127.5) | 0;
+      dst[idx + 1] = (ny * invLen * 127.5 + 127.5) | 0;
+      dst[idx + 2] = (invLen * 127.5 + 127.5) | 0;
       dst[idx + 3] = 255;
     }
   }

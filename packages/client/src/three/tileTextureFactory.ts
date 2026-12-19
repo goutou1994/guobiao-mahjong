@@ -925,3 +925,50 @@ export function getTileFaceDataUrl(
   dataUrlCache.set(key, url);
   return url;
 }
+
+const prewarmStartedThemes = new Set<TileThemeId>();
+
+/**
+ * Incrementally generates face & normal textures for all 42 tile kinds in a theme during idle slices
+ * so first-time discards never stall the main thread.
+ */
+export function prewarmTileThemeTextures(themeId: TileThemeId = 'classic'): void {
+  if (typeof window === 'undefined' || prewarmStartedThemes.has(themeId)) return;
+  prewarmStartedThemes.add(themeId);
+
+  let nextKind = 0;
+  let backWarmed = false;
+
+  const scheduleNext = (fn: () => void) => {
+    const ric = (window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    }).requestIdleCallback;
+    if (ric) {
+      ric(fn, { timeout: 120 });
+    } else {
+      window.setTimeout(fn, 24);
+    }
+  };
+
+  const step = () => {
+    if (!backWarmed) {
+      backWarmed = true;
+      getTileBackTexture(themeId);
+    }
+    // Warm 1 uncached tile per idle slice so animation frames stay silky smooth
+    while (nextKind < 42) {
+      const k = nextKind++ as TileKind;
+      const key = `${themeId}_${k}`;
+      if (!faceTextureCache.has(key) || !normalTextureCache.has(key)) {
+        getTileFaceTexture(k, themeId);
+        getTileNormalTexture(k, themeId);
+        break;
+      }
+    }
+    if (nextKind < 42) {
+      scheduleNext(step);
+    }
+  };
+
+  scheduleNext(step);
+}
