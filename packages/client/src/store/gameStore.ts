@@ -67,15 +67,19 @@ export const CLASSIC_BACK_PRESETS: readonly { name: string; hex: string }[] = [
 ];
 
 function loadOrCreateToken(): string {
-  let t = localStorage.getItem(STORAGE_TOKEN_KEY);
-  if (!t) {
-    t =
-      typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `p_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem(STORAGE_TOKEN_KEY, t);
+  try {
+    let t = localStorage.getItem(STORAGE_TOKEN_KEY);
+    if (!t) {
+      t =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `p_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(STORAGE_TOKEN_KEY, t);
+    }
+    return t;
+  } catch {
+    return `p_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   }
-  return t;
 }
 
 interface GameStoreState {
@@ -86,6 +90,7 @@ interface GameStoreState {
   playerAvatar: string | null;
   gameState: GameStateView | null;
   lastError: string | null;
+  connectError: string | null;
 
   // Interactive UI state
   selectedTileId: number | null;
@@ -170,6 +175,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   playerAvatar: localStorage.getItem(STORAGE_AVATAR_KEY) || null,
   gameState: null,
   lastError: null,
+  connectError: null,
 
   selectedTileId: null,
   hoveredTileKind: null,
@@ -199,16 +205,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   gmPreviewPlayers: null,
 
   connect: () => {
-    if (get().socket) return;
+    const existing = get().socket;
+    if (existing) {
+      if (!existing.connected) existing.connect();
+      return;
+    }
 
+    // Use polling-first (Socket.IO default) + withCredentials so macOS/iOS Safari reliably sends
+    // HttpOnly invite-gate cookies on the initial handshake over HTTP/HTTPS, then upgrades to WebSocket.
     const socket = io({
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
+      withCredentials: true,
       reconnection: true,
       reconnectionDelay: 800,
     });
 
     socket.on('connect', () => {
-      set({ connected: true, lastError: null });
+      set({ connected: true, lastError: null, connectError: null });
       // Auto-rejoin if user had previously saved a name / active session
       const { token, playerName, playerAvatar, tileTheme, customBackColor } = get();
       if (playerName) {
@@ -226,10 +239,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({ connected: false });
     });
 
-    socket.on('connect_error', (err: Error) => {
+    socket.on('connect_error', (err: Error & { description?: unknown }) => {
       set({ connected: false });
-      if (err?.message === 'Unauthorized') {
-        get().showToast('通行凭证已失效，请重新打开房主分享的邀请链接。');
+      const msg = String(err?.message ?? '');
+      const desc = String(err?.description ?? '');
+      const isAuthErr =
+        msg === 'Unauthorized' ||
+        msg.includes('403') ||
+        desc.includes('403') ||
+        msg.includes('Forbidden');
+      if (isAuthErr) {
+        const friendly = '通行凭证已失效或服务器已重启，请重新打开房主分享的最新邀请链接。';
+        set({ connectError: friendly });
+        get().showToast(friendly);
+      } else {
+        set({ connectError: msg ? `正在重连服务器（${msg}）...` : '正在重连服务器...' });
       }
     });
 

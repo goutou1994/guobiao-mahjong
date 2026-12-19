@@ -152,12 +152,15 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, phase: engine.phase, addresses });
 });
 
-// Serve built client static files in production (single-port LAN mode)
+// Serve built client static files in production (single-port LAN / public invite mode)
 const clientDistDir = path.resolve(__dirname, '../../client/dist');
 if (fs.existsSync(clientDistDir)) {
-  app.use(express.static(clientDistDir));
+  // Disable automatic index.html serving so we can enforce Cache-Control: no-store on HTML
+  // (prevents Safari from serving a stale cached page after server restart or invite rotation)
+  app.use(express.static(clientDistDir, { index: false }));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/socket.io') || req.path.startsWith('/api')) return next();
+    res.setHeader('Cache-Control', 'no-store');
     res.sendFile(path.join(clientDistDir, 'index.html'));
   });
 }
