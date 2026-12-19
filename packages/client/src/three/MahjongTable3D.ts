@@ -18,6 +18,7 @@ import {
 } from './tileTextureFactory';
 import { TILE_THEME_MAP, type TileThemeId } from './themes/tileThemeTypes';
 import { createDiscardVfxForTheme, type DiscardVfxInstance } from './DiscardVfxFactory';
+import { soundEngine } from '../audio/soundEngine';
 import {
   createCompassCanvasTexture,
   getBrushedMetalNormalMap,
@@ -113,6 +114,51 @@ interface DiscardDropAnim {
   contactShadowTargetMat: THREE.MeshBasicMaterial;
   vfx: DiscardVfxInstance;
   shouldShowPointerOnEnd: boolean;
+}
+
+interface WallStackSlot {
+  bottomMesh: THREE.Group;
+  topMesh: THREE.Group;
+  groundShadow: THREE.Mesh;
+  seamShadow: THREE.Mesh;
+  worldPosTop: THREE.Vector3;
+  worldPosBottom: THREE.Vector3;
+}
+
+interface DealTileFlight {
+  obj: THREE.Group;
+  shadow?: THREE.Mesh;
+  fromLocal: THREE.Vector3;
+  targetLocal: THREE.Vector3;
+  fromRotX: number;
+  targetRotX: number;
+  startTime: number;
+  duration: number;
+  isSelfHand: boolean;
+  isFlower: boolean;
+  landed: boolean;
+}
+
+interface DealWallStep {
+  time: number;
+  headDrawn: number;
+  tailDrawn: number;
+  sound: 'deal' | 'flower' | 'sort';
+  stepIdx: number;
+}
+
+interface OpeningCeremonyState {
+  startTime: number;
+  endTime: number;
+  wallTotal: number;
+  targetHeadDrawn: number;
+  targetTailDrawn: number;
+  steps: DealWallStep[];
+  nextStepIdx: number;
+  flights: DealTileFlight[];
+  sortWaveStart: number;
+  sortWaveDuration: number;
+  sortSoundPlayed: boolean;
 }
 
 /**
@@ -270,6 +316,9 @@ export class MahjongTable3D {
   // Scene groups & dynamic elements
   private dynamicGroup = new THREE.Group();
   private wallGroup = new THREE.Group();
+  private wallSlots: WallStackSlot[] = [];
+  private wallBuildKey = '';
+  private wallHeadStartStack = 0;
   private handItems: Array<{ obj: THREE.Group; meta: InteractiveTileMeta; targetY: number }> = [];
   private handPickMeshes: THREE.Mesh[] = [];
   private tablePickMeshes: THREE.Mesh[] = [];
@@ -286,6 +335,9 @@ export class MahjongTable3D {
     { rx: Math.PI / 2, ry: -0.42, rz: 0 },
   ];
   private diceAnimUntil = 0;
+  private diceAnimDuration = 980;
+  private openingCeremony: OpeningCeremonyState | null = null;
+  private pendingOpeningStart = false;
 
   // Interaction & state
   private currentState: GameStateView | null = null;
@@ -1068,6 +1120,7 @@ if ( uTableGroundAO > 0.001 ) {
     }
     this.feltMat.map = getFeltTexture(themeName);
     this.feltMat.needsUpdate = true;
+    this.wallBuildKey = '';
     if (this.currentState) {
       this.rebuildWall();
     }
@@ -1076,7 +1129,7 @@ if ( uTableGroundAO > 0.001 ) {
   public setTileTheme(tileTheme: TileThemeId): void {
     if (this.tileTheme === tileTheme) return;
     this.tileTheme = tileTheme;
-    if (this.currentState) {
+    if (this.currentState && !this.openingCeremony) {
       this.rebuildDynamicMeshes();
     }
   }
@@ -1084,7 +1137,7 @@ if ( uTableGroundAO > 0.001 ) {
   public setCustomBackColor(hex: string): void {
     if (this.customBackColor === hex) return;
     this.customBackColor = hex;
-    if (this.currentState) {
+    if (this.currentState && !this.openingCeremony) {
       this.rebuildDynamicMeshes();
     }
   }
@@ -1106,27 +1159,40 @@ if ( uTableGroundAO > 0.001 ) {
       this.selectedTileId !== selectedTileId || this.highlightedKind !== highlightedKind;
     this.selectedTileId = selectedTileId;
     this.highlightedKind = highlightedKind;
-    if (changed && this.currentState) {
+    if (changed && this.currentState && !this.openingCeremony) {
       this.rebuildDynamicMeshes();
     }
   }
 
   public updateState(state: GameStateView): void {
     const prevEventSeq = this.lastEventSeq;
-    const isNewEvent = state.lastEvent && state.lastEvent.seq !== prevEventSeq;
+    const isNewEvent = Boolean(state.lastEvent && state.lastEvent.seq !== prevEventSeq);
     if (state.lastEvent) this.lastEventSeq = state.lastEvent.seq;
 
-    if (isNewEvent && state.lastEvent?.type === 'round_start') {
-      this.diceAnimUntil = performance.now() + 1150;
+    const isRoundStart = isNewEvent && state.lastEvent?.type === 'round_start';
+    if (isRoundStart) {
+      this.diceAnimDuration = 980;
+      this.diceAnimUntil = performance.now() + this.diceAnimDuration;
       const d0 = DICE_PIP_ROTATION[state.dice[0]] ?? DICE_PIP_ROTATION[1];
       const d1 = DICE_PIP_ROTATION[state.dice[1]] ?? DICE_PIP_ROTATION[4];
       this.diceTargets = [
         { rx: d0.rx, ry: 0.28, rz: d0.rz },
         { rx: d1.rx, ry: -0.38, rz: d1.rz },
       ];
+      this.openingCeremony = null;
+      this.pendingOpeningStart = true;
+    } else if (
+      state.phase === 'lobby' ||
+      state.phase === 'round_end' ||
+      state.phase === 'match_end' ||
+      isNewEvent
+    ) {
+      // Any subsequent gameplay event or phase change cleanly completes an active opening ceremony
+      this.openingCeremony = null;
+      this.pendingOpeningStart = false;
     }
 
-    if (state.phase === 'lobby' || (isNewEvent && state.lastEvent?.type === 'round_start')) {
+    if (state.phase === 'lobby' || isRoundStart) {
       this.lastAnimatedDiscardId = null;
       this.pendingDropTileId = null;
     }
@@ -1146,9 +1212,15 @@ if ( uTableGroundAO > 0.001 ) {
     }
 
     this.currentState = state;
-    this.updateCompassDial();
+    // If an opening ceremony is currently playing and no new gameplay event occurred (e.g. cosmetic update),
+    // avoid resetting the in-flight animation.
+    if (this.openingCeremony && !this.pendingOpeningStart) {
+      return;
+    }
+
     this.rebuildWall();
     this.rebuildDynamicMeshes();
+    this.updateCompassDial(this.openingCeremony ? state.wallTotal : undefined);
   }
 
   private getRelativeSeat(seat: number): number {
@@ -1156,7 +1228,7 @@ if ( uTableGroundAO > 0.001 ) {
     return (((seat - mySeat) % 4) + 4) % 4;
   }
 
-  private updateCompassDial(): void {
+  private updateCompassDial(overrideWallRemaining?: number): void {
     const state = this.currentState;
     if (!state) return;
     const baseSeat = state.mySeat ?? 0;
@@ -1170,7 +1242,12 @@ if ( uTableGroundAO > 0.001 ) {
       state.phase === 'playing_turn' || state.phase === 'waiting_claims'
         ? this.getRelativeSeat(state.currentTurnSeat)
         : -1;
-    const wallRem = state.phase === 'lobby' ? state.wallTotal : state.wallRemaining;
+    const wallRem =
+      overrideWallRemaining !== undefined
+        ? Math.max(0, overrideWallRemaining)
+        : state.phase === 'lobby'
+          ? state.wallTotal
+          : state.wallRemaining;
 
     const key = `${relWinds.join('')}_${activeRel}_${wallRem}`;
     if (key === this.compassKey) return;
@@ -1180,7 +1257,6 @@ if ( uTableGroundAO > 0.001 ) {
     const mat = this.compassTopMesh.material as THREE.MeshStandardMaterial;
     mat.map = nextTex;
     mat.needsUpdate = true;
-    this.cleanupActiveDrop(false);
     this.compassTex?.dispose();
     this.compassTex = nextTex;
   }
@@ -1237,49 +1313,73 @@ if ( uTableGroundAO > 0.001 ) {
     }
   }
 
+  /**
+   * Builds a continuous clockwise ring of 2-layer wall stacks (`wallSlots`), indexed `0..totalStacks-1`.
+   * Normal draws peel clockwise from the dice break point (TOP tile first, exposing BOTTOM tile, then BOTTOM).
+   * Flower/Kong draws peel counter-clockwise from the tail end (TOP tile first, then BOTTOM).
+   */
   private rebuildWall(): void {
-    this.wallGroup.clear();
     const state = this.currentState;
-    if (!state || state.phase === 'lobby') return;
+    if (!state || state.phase === 'lobby') {
+      this.wallGroup.clear();
+      this.wallSlots = [];
+      this.wallBuildKey = '';
+      return;
+    }
 
-    const totalStacks = Math.ceil(state.wallTotal / 2);
+    const totalTiles = Math.max(2, state.wallTotal);
+    const totalStacks = Math.ceil(totalTiles / 2);
     const perSide = Math.ceil(totalStacks / 4);
-    const remainingStacks = Math.ceil(state.wallRemaining / 2);
+    const dealerRel = this.getRelativeSeat(state.dealerSeat);
+    const diceSum = Math.max(2, (state.dice[0] ?? 1) + (state.dice[1] ?? 1));
+    // Authentic Chinese Mahjong break point: count counter-clockwise from dealer by diceSum,
+    // leave diceSum stacks from the right end of that wall, then start drawing clockwise.
+    const breakRel = (dealerRel + (diceSum - 1)) % 4;
+    const breakCwSideIdx = (4 - breakRel) % 4;
+    this.wallHeadStartStack = (breakCwSideIdx * perSide + diceSum) % totalStacks;
 
-    const wallRadius = 5.42;
-    const scale = 0.78;
-    const spacing = TILE_W * scale * 1.02;
-    let drawnStacks = 0;
+    const buildKey = `${this.tableTheme}_${totalTiles}_${state.mySeat ?? -1}`;
+    if (buildKey !== this.wallBuildKey || this.wallSlots.length !== totalStacks) {
+      this.wallGroup.clear();
+      this.wallSlots = [];
+      this.wallBuildKey = buildKey;
 
-    // Neutral classic table wall (matches table felt, independent of individual player tile themes)
-    const wallBackHex = `#${THEMES[this.tableTheme].back.toString(16).padStart(6, '0')}`;
-    const wallStyle: { tileTheme: TileThemeId; backColor: string } = {
-      tileTheme: 'classic',
-      backColor: wallBackHex,
-    };
-
-    for (let side = 0; side < 4; side++) {
-      const sideGroup = new THREE.Group();
-      sideGroup.rotation.y = side * (Math.PI / 2);
-
+      const wallRadius = 5.42;
+      const scale = 0.78;
+      const spacing = TILE_W * scale * 1.02;
       const startX = -((perSide - 1) * spacing) / 2;
-      for (let i = 0; i < perSide; i++) {
-        if (drawnStacks >= remainingStacks) break;
-        drawnStacks++;
+      const layer0Y = (TILE_D * scale) / 2;
+      const layer1Y = layer0Y + TILE_D * scale * 0.99;
 
-        const x = startX + i * spacing;
-        // Grounded contact occlusion under bottom wall tile + subtle seam occlusion between layers
-        sideGroup.add(
-          this.createContactShadow(
+      // Neutral classic table wall (matches table felt, independent of individual player tile themes)
+      const wallBackHex = `#${THEMES[this.tableTheme].back.toString(16).padStart(6, '0')}`;
+      const wallStyle: { tileTheme: TileThemeId; backColor: string } = {
+        tileTheme: 'classic',
+        backColor: wallBackHex,
+      };
+
+      const yAxis = new THREE.Vector3(0, 1, 0);
+
+      for (let cwSideIdx = 0; cwSideIdx < 4; cwSideIdx++) {
+        // Clockwise side progression: bottom(0) -> left(3) -> top(2) -> right(1)
+        const rel = (4 - cwSideIdx) % 4;
+        const rotY = rel * (Math.PI / 2);
+        const sideGroup = new THREE.Group();
+        sideGroup.rotation.y = rotY;
+
+        for (let j = 0; j < perSide; j++) {
+          if (this.wallSlots.length >= totalStacks) break;
+          // Within each wall side, clockwise runs from right (+X) to left (-X)
+          const x = startX + (perSide - 1 - j) * spacing;
+
+          const groundShadow = this.createContactShadow(
             TILE_W * scale * 1.36,
             TILE_H * scale * 1.32,
             x,
             0.004,
             wallRadius
-          )
-        );
-        sideGroup.add(
-          this.createContactShadow(
+          );
+          const seamShadow = this.createContactShadow(
             TILE_W * scale * 1.14,
             TILE_H * scale * 1.12,
             x,
@@ -1287,22 +1387,100 @@ if ( uTableGroundAO > 0.001 ) {
             wallRadius,
             0,
             this.wallSeamShadowMat
-          )
-        );
-        for (let layer = 0; layer < 2; layer++) {
-          const tile = this.createTileObject(-1, wallStyle, false, false, true);
-          tile.scale.setScalar(scale);
-          tile.rotation.x = Math.PI / 2; // jade back facing upward
-          tile.position.set(
-            x,
-            (TILE_D * scale) / 2 + layer * (TILE_D * scale * 0.99),
-            wallRadius
           );
-          sideGroup.add(tile);
+          sideGroup.add(groundShadow);
+          sideGroup.add(seamShadow);
+
+          const bottomMesh = this.createTileObject(-1, wallStyle, false, false, true);
+          bottomMesh.scale.setScalar(scale);
+          bottomMesh.rotation.x = Math.PI / 2; // jade back facing upward
+          bottomMesh.position.set(x, layer0Y, wallRadius);
+          sideGroup.add(bottomMesh);
+
+          const topMesh = this.createTileObject(-1, wallStyle, false, false, true);
+          topMesh.scale.setScalar(scale);
+          topMesh.rotation.x = Math.PI / 2;
+          topMesh.position.set(x, layer1Y, wallRadius);
+          sideGroup.add(topMesh);
+
+          const worldPosBottom = new THREE.Vector3(x, layer0Y, wallRadius).applyAxisAngle(yAxis, rotY);
+          const worldPosTop = new THREE.Vector3(x, layer1Y, wallRadius).applyAxisAngle(yAxis, rotY);
+
+          this.wallSlots.push({
+            bottomMesh,
+            topMesh,
+            groundShadow,
+            seamShadow,
+            worldPosBottom,
+            worldPosTop,
+          });
         }
+        this.wallGroup.add(sideGroup);
       }
-      this.wallGroup.add(sideGroup);
     }
+
+    const totalDrawn = Math.max(0, state.wallTotal - state.wallRemaining);
+    const tailDrawn = Math.min(totalDrawn, Math.max(0, state.wallTailDrawn ?? 0));
+    const headDrawn =
+      state.wallHeadDrawn !== undefined
+        ? Math.min(totalDrawn, Math.max(0, state.wallHeadDrawn))
+        : Math.max(0, totalDrawn - tailDrawn);
+
+    if (this.pendingOpeningStart) {
+      // Opening ceremony starts with the FULL intact wall while dice roll!
+      this.applyWallVisibility(0, 0);
+    } else {
+      this.applyWallVisibility(headDrawn, tailDrawn);
+    }
+  }
+
+  /** Updates per-tile visibility (top tile drawn BEFORE bottom tile on both head and tail!) */
+  private applyWallVisibility(headDrawn: number, tailDrawn: number): void {
+    const totalStacks = this.wallSlots.length;
+    if (totalStacks === 0) return;
+
+    const hasBottom = new Array<boolean>(totalStacks).fill(true);
+    const hasTop = new Array<boolean>(totalStacks).fill(true);
+
+    // Front draws advance clockwise; even index = TOP tile, odd index = BOTTOM tile
+    const clampedHead = Math.max(0, Math.min(totalStacks * 2, headDrawn));
+    for (let t = 0; t < clampedHead; t++) {
+      const stackIdx = (this.wallHeadStartStack + Math.floor(t / 2)) % totalStacks;
+      if (t % 2 === 0) hasTop[stackIdx] = false;
+      else hasBottom[stackIdx] = false;
+    }
+
+    // Tail draws recede counter-clockwise; even index = TOP tile, odd index = BOTTOM tile
+    const clampedTail = Math.max(0, Math.min(totalStacks * 2 - clampedHead, tailDrawn));
+    for (let t = 0; t < clampedTail; t++) {
+      const stackIdx =
+        (((this.wallHeadStartStack - 1 - Math.floor(t / 2)) % totalStacks) + totalStacks) %
+        totalStacks;
+      if (t % 2 === 0) hasTop[stackIdx] = false;
+      else hasBottom[stackIdx] = false;
+    }
+
+    for (let s = 0; s < totalStacks; s++) {
+      const slot = this.wallSlots[s];
+      const b = hasBottom[s];
+      const tp = hasTop[s];
+      slot.bottomMesh.visible = b;
+      slot.topMesh.visible = tp;
+      slot.groundShadow.visible = b || tp;
+      slot.seamShadow.visible = b && tp;
+    }
+  }
+
+  /** Returns the world-space position of the `drawIdx`-th tile drawn from the wall head or tail */
+  private getWallTileWorldPos(fromTail: boolean, drawIdx: number): THREE.Vector3 {
+    const totalStacks = this.wallSlots.length;
+    if (totalStacks === 0) return new THREE.Vector3(0, 0.35, 0);
+    const stackIdx = fromTail
+      ? (((this.wallHeadStartStack - 1 - Math.floor(drawIdx / 2)) % totalStacks) + totalStacks) %
+        totalStacks
+      : (this.wallHeadStartStack + Math.floor(drawIdx / 2)) % totalStacks;
+    const slot = this.wallSlots[stackIdx];
+    return (drawIdx % 2 === 0 ? slot.worldPosTop : slot.worldPosBottom).clone();
   }
 
   private rebuildDynamicMeshes(): void {
@@ -1333,6 +1511,21 @@ if ( uTableGroundAO > 0.001 ) {
     });
 
     if (state.phase === 'lobby') return;
+
+    const captureDeal = this.pendingOpeningStart;
+    this.pendingOpeningStart = false;
+    const seatHandRefs: Array<Array<{ obj: THREE.Group; shadow?: THREE.Mesh; rel: number; isSelf: boolean }>> = [
+      [],
+      [],
+      [],
+      [],
+    ];
+    const seatFlowerRefs: Array<Array<{ obj: THREE.Group; shadow?: THREE.Mesh; rel: number }>> = [
+      [],
+      [],
+      [],
+      [],
+    ];
 
     for (let seat = 0; seat < 4; seat++) {
       const p = state.players[seat];
@@ -1458,23 +1651,301 @@ if ( uTableGroundAO > 0.001 ) {
       });
 
       // 2. Melds & Flowers (rendered in this seat's own style!)
-      this.renderMeldsAndFlowers(seatGroup, p.melds, p.flowers, rel === 0, seatStyle);
+      const flowerRefs = this.renderMeldsAndFlowers(seatGroup, p.melds, p.flowers, rel === 0, seatStyle);
+      if (captureDeal) {
+        for (const fRef of flowerRefs) {
+          seatFlowerRefs[seat].push({ obj: fRef.obj, shadow: fRef.shadow, rel });
+        }
+      }
 
       // 3. Hand tiles (rendered in this seat's own style!)
       if (rel === 0 && p.hand) {
-        this.renderLocalPlayerHand(seatGroup, p.hand, p.drawnTileId ?? null, seatStyle);
+        const selfRefs = this.renderLocalPlayerHand(seatGroup, p.hand, p.drawnTileId ?? null, seatStyle);
+        if (captureDeal) {
+          for (const hRef of selfRefs) {
+            seatHandRefs[seat].push({ obj: hRef.obj, rel, isSelf: true });
+          }
+        }
       } else {
-        this.renderOpponentHand(
+        const oppRefs = this.renderOpponentHand(
           seatGroup,
           p.handCount,
           p.hand,
           state.phase === 'round_end' || state.phase === 'match_end',
           seatStyle
         );
+        if (captureDeal) {
+          for (const oRef of oppRefs) {
+            seatHandRefs[seat].push({ obj: oRef.obj, shadow: oRef.shadow, rel, isSelf: false });
+          }
+        }
       }
 
       this.dynamicGroup.add(seatGroup);
     }
+
+    if (captureDeal) {
+      this.startOpeningCeremony(state, seatHandRefs, seatFlowerRefs);
+    }
+  }
+
+  /**
+   * Choreographs the authentic Chinese Mahjong round opening:
+   * 1) Full intact 4-sided wall while the two center dice tumble & land (0..980ms)
+   * 2) Counter-clockwise sequential dealing from dealer (3x4 tiles each + 1 each + dealer's 14th),
+   *    peeling tiles top-first then bottom from the dice break point as tiles fly into hands
+   * 3) Initial flower replacements peeled from the wall tail + local hand upright sort wave
+   */
+  private startOpeningCeremony(
+    state: GameStateView,
+    seatHandRefs: Array<Array<{ obj: THREE.Group; shadow?: THREE.Mesh; rel: number; isSelf: boolean }>>,
+    seatFlowerRefs: Array<Array<{ obj: THREE.Group; shadow?: THREE.Mesh; rel: number }>>
+  ): void {
+    const now = performance.now();
+    const dealStartTime = now + this.diceAnimDuration;
+    const stepInterval = 90;
+    const flightDuration = 215;
+
+    const totalDrawn = Math.max(0, state.wallTotal - state.wallRemaining);
+    const targetTailDrawn = Math.min(totalDrawn, Math.max(0, state.wallTailDrawn ?? 0));
+    const targetHeadDrawn =
+      state.wallHeadDrawn !== undefined
+        ? Math.min(totalDrawn, Math.max(0, state.wallHeadDrawn))
+        : Math.max(0, totalDrawn - targetTailDrawn);
+
+    const steps: DealWallStep[] = [];
+    const flights: DealTileFlight[] = [];
+    const seatCursor = [0, 0, 0, 0];
+    const yAxis = new THREE.Vector3(0, 1, 0);
+
+    // Authentic dealing order: 3 rounds of 4 tiles each -> 1 tile each -> dealer extra 1 tile
+    const grabOrder: Array<{ seat: number; count: number }> = [];
+    for (let r = 0; r < 3; r++) {
+      for (let off = 0; off < 4; off++) {
+        grabOrder.push({ seat: (state.dealerSeat + off) % 4, count: 4 });
+      }
+    }
+    for (let off = 0; off < 4; off++) {
+      grabOrder.push({ seat: (state.dealerSeat + off) % 4, count: 1 });
+    }
+    grabOrder.push({ seat: state.dealerSeat, count: 1 });
+
+    let headCursor = 0;
+    let tCursor = dealStartTime;
+
+    grabOrder.forEach((grab, stepIdx) => {
+      const refs = seatHandRefs[grab.seat];
+      const startIdx = seatCursor[grab.seat];
+      const available = Math.min(grab.count, Math.max(0, refs.length - startIdx));
+      if (available <= 0) return;
+
+      const stepTime = tCursor;
+      tCursor += stepInterval;
+
+      for (let k = 0; k < available; k++) {
+        const ref = refs[startIdx + k];
+        const wallDrawIdx = Math.min(Math.max(0, targetHeadDrawn - 1), headCursor);
+        headCursor++;
+        const fromWorld = this.getWallTileWorldPos(false, wallDrawIdx);
+        const fromLocal = fromWorld.applyAxisAngle(yAxis, -ref.rel * (Math.PI / 2));
+        const targetLocal = ref.obj.position.clone();
+        const targetRotX = ref.obj.rotation.x;
+
+        // Hide tile & shadow until its dealing beat fires
+        ref.obj.visible = false;
+        if (ref.shadow) ref.shadow.visible = false;
+
+        flights.push({
+          obj: ref.obj,
+          shadow: ref.shadow,
+          fromLocal,
+          targetLocal,
+          fromRotX: Math.PI / 2,
+          targetRotX: ref.isSelf ? -0.18 : targetRotX,
+          startTime: stepTime + k * 14,
+          duration: flightDuration,
+          isSelfHand: ref.isSelf,
+          isFlower: false,
+          landed: false,
+        });
+      }
+
+      seatCursor[grab.seat] += available;
+      steps.push({
+        time: stepTime,
+        headDrawn: Math.min(targetHeadDrawn, headCursor),
+        tailDrawn: 0,
+        sound: 'deal',
+        stepIdx,
+      });
+    });
+
+    // Any remaining hand tiles (safety fallback for unusual custom walls)
+    for (let s = 0; s < 4; s++) {
+      const refs = seatHandRefs[s];
+      while (seatCursor[s] < refs.length) {
+        const ref = refs[seatCursor[s]++];
+        ref.obj.visible = true;
+        if (ref.shadow) ref.shadow.visible = true;
+      }
+    }
+
+    // Phase 3A: Initial flower replacements from wall tail (starting from dealer counter-clockwise)
+    let tailCursor = 0;
+    let flowerTime = tCursor + 70;
+    for (let off = 0; off < 4; off++) {
+      const seat = (state.dealerSeat + off) % 4;
+      const fRefs = seatFlowerRefs[seat];
+      for (let fi = 0; fi < fRefs.length; fi++) {
+        const fRef = fRefs[fi];
+        const tailIdx = Math.min(Math.max(0, targetTailDrawn - 1), tailCursor);
+        tailCursor++;
+        const fromWorld = this.getWallTileWorldPos(true, tailIdx);
+        const fromLocal = fromWorld.applyAxisAngle(yAxis, -fRef.rel * (Math.PI / 2));
+        const targetLocal = fRef.obj.position.clone();
+
+        fRef.obj.visible = false;
+        if (fRef.shadow) fRef.shadow.visible = false;
+
+        flights.push({
+          obj: fRef.obj,
+          shadow: fRef.shadow,
+          fromLocal,
+          targetLocal,
+          fromRotX: Math.PI / 2,
+          targetRotX: -Math.PI / 2,
+          startTime: flowerTime,
+          duration: 200,
+          isSelfHand: false,
+          isFlower: true,
+          landed: false,
+        });
+
+        steps.push({
+          time: flowerTime,
+          headDrawn: targetHeadDrawn,
+          tailDrawn: Math.min(targetTailDrawn, tailCursor),
+          sound: 'flower',
+          stepIdx: tailCursor - 1,
+        });
+        flowerTime += 85;
+      }
+    }
+
+    // Ensure final tail count matches authoritative server state (if tailDrawn > flower count)
+    if (tailCursor < targetTailDrawn) {
+      steps.push({
+        time: flowerTime,
+        headDrawn: targetHeadDrawn,
+        tailDrawn: targetTailDrawn,
+        sound: 'deal',
+        stepIdx: 0,
+      });
+    }
+
+    // Phase 3B: Local hand crisp upright "理牌" tilt wave
+    const sortWaveStart = Math.max(tCursor + 120, flowerTime + 40);
+    const sortWaveDuration = 260;
+
+    // Start with intact full wall (0 drawn)
+    this.applyWallVisibility(0, 0);
+    this.openingCeremony = {
+      startTime: now,
+      endTime: sortWaveStart + sortWaveDuration + 40,
+      wallTotal: state.wallTotal,
+      targetHeadDrawn,
+      targetTailDrawn,
+      steps,
+      nextStepIdx: 0,
+      flights,
+      sortWaveStart,
+      sortWaveDuration,
+      sortSoundPlayed: false,
+    };
+  }
+
+  private updateOpeningCeremony(now: number): void {
+    const ceremony = this.openingCeremony;
+    if (!ceremony) return;
+
+    // 1. Trigger due wall-dealing steps & sounds
+    while (
+      ceremony.nextStepIdx < ceremony.steps.length &&
+      now >= ceremony.steps[ceremony.nextStepIdx].time
+    ) {
+      const step = ceremony.steps[ceremony.nextStepIdx++];
+      this.applyWallVisibility(step.headDrawn, step.tailDrawn);
+      this.updateCompassDial(ceremony.wallTotal - step.headDrawn - step.tailDrawn);
+      if (step.sound === 'deal') {
+        soundEngine.playDealTick(step.stepIdx);
+      } else if (step.sound === 'flower' && step.stepIdx === 0) {
+        soundEngine.playFlower();
+      }
+    }
+
+    // 2. Animate parabolic flights from wall to hand / flower zone
+    for (const f of ceremony.flights) {
+      if (f.landed || now < f.startTime) continue;
+      const rawT = Math.min(1, (now - f.startTime) / f.duration);
+      const ease = 1 - Math.pow(1 - rawT, 3);
+      f.obj.visible = true;
+      f.obj.position.lerpVectors(f.fromLocal, f.targetLocal, ease);
+      // Graceful arc over the table rim
+      f.obj.position.y += Math.sin(rawT * Math.PI) * (f.isFlower ? 1.15 : 0.95);
+      f.obj.rotation.x = f.fromRotX + (f.targetRotX - f.fromRotX) * ease;
+
+      if (rawT >= 1) {
+        f.obj.position.copy(f.targetLocal);
+        f.obj.rotation.x = f.targetRotX;
+        if (f.shadow) f.shadow.visible = true;
+        f.landed = true;
+      }
+    }
+
+    // 3. Local hand "理牌" upright reveal ripple after all tiles land
+    if (now >= ceremony.sortWaveStart && this.handItems.length > 0) {
+      if (!ceremony.sortSoundPlayed) {
+        ceremony.sortSoundPlayed = true;
+        soundEngine.playSortSweep();
+      }
+      const total = this.handItems.length;
+      const waveElapsed = now - ceremony.sortWaveStart;
+      for (let i = 0; i < total; i++) {
+        const item = this.handItems[i];
+        const delay = (i / Math.max(1, total - 1)) * 110;
+        const localT = Math.min(1, Math.max(0, (waveElapsed - delay) / (ceremony.sortWaveDuration - 110)));
+        const ease = 1 - Math.pow(1 - localT, 3);
+        item.obj.rotation.x = -0.18 + (-0.62 - -0.18) * ease;
+        item.obj.position.y = item.targetY + Math.sin(localT * Math.PI) * 0.14;
+      }
+    }
+
+    // 4. Complete ceremony cleanly
+    if (now >= ceremony.endTime) {
+      this.finishOpeningCeremony();
+    }
+  }
+
+  private finishOpeningCeremony(): void {
+    const ceremony = this.openingCeremony;
+    if (!ceremony) return;
+    this.openingCeremony = null;
+
+    for (const f of ceremony.flights) {
+      f.obj.visible = true;
+      f.obj.position.copy(f.targetLocal);
+      f.obj.rotation.x = f.isSelfHand ? -0.62 : f.targetRotX;
+      if (f.shadow) f.shadow.visible = true;
+    }
+    for (const item of this.handItems) {
+      item.obj.visible = true;
+      item.obj.rotation.x = -0.62;
+      item.obj.position.y = item.targetY;
+    }
+
+    this.applyWallVisibility(ceremony.targetHeadDrawn, ceremony.targetTailDrawn);
+    this.updateCompassDial();
+    this.broadcastHandScreenPositions();
   }
 
   private renderMeldsAndFlowers(
@@ -1483,7 +1954,7 @@ if ( uTableGroundAO > 0.001 ) {
     flowers: readonly TileInstance[],
     isSelf: boolean,
     seatStyle: { tileTheme: TileThemeId; backColor: string }
-  ): void {
+  ): Array<{ obj: THREE.Group; shadow: THREE.Mesh }> {
     const zBase = isSelf ? 6.38 : 6.62;
     const mScale = 0.78;
     let cursorX = 6.95;
@@ -1526,23 +1997,25 @@ if ( uTableGroundAO > 0.001 ) {
 
     let flowerX = -6.95;
     const fScale = 0.68;
+    const flowerRefs: Array<{ obj: THREE.Group; shadow: THREE.Mesh }> = [];
     for (const f of flowers) {
       const tileObj = this.createTileObject(f.kind, seatStyle, false, false);
       tileObj.scale.setScalar(fScale);
       tileObj.rotation.x = -Math.PI / 2;
       tileObj.position.set(flowerX, (TILE_D * fScale) / 2, zBase - 0.12);
-      seatGroup.add(
-        this.createContactShadow(
-          TILE_W * fScale * 1.38,
-          TILE_H * fScale * 1.32,
-          flowerX,
-          0.004,
-          zBase - 0.12
-        )
+      const shadow = this.createContactShadow(
+        TILE_W * fScale * 1.38,
+        TILE_H * fScale * 1.32,
+        flowerX,
+        0.004,
+        zBase - 0.12
       );
+      seatGroup.add(shadow);
       seatGroup.add(tileObj);
+      flowerRefs.push({ obj: tileObj, shadow });
       flowerX += TILE_W * fScale * 1.05;
     }
+    return flowerRefs;
   }
 
   private renderLocalPlayerHand(
@@ -1550,7 +2023,7 @@ if ( uTableGroundAO > 0.001 ) {
     hand: readonly TileInstance[],
     drawnTileId: number | null,
     seatStyle: { tileTheme: TileThemeId; backColor: string }
-  ): void {
+  ): Array<{ obj: THREE.Group }> {
     const regular: TileInstance[] = [];
     let drawn: TileInstance | null = null;
     for (const t of hand) {
@@ -1570,6 +2043,7 @@ if ( uTableGroundAO > 0.001 ) {
     const baseY = 0.82;
     const handZ = 6.95;
 
+    const refs: Array<{ obj: THREE.Group }> = [];
     ordered.forEach((tile, idx) => {
       const isDrawnTile = drawn !== null && tile.id === drawn.id;
       const x = startX + idx * spacing + (isDrawnTile ? gap : 0);
@@ -1593,7 +2067,9 @@ if ( uTableGroundAO > 0.001 ) {
       this.tagPickable(tileObj, meta, this.handPickMeshes);
       seatGroup.add(tileObj);
       this.handItems.push({ obj: tileObj, meta, targetY });
+      refs.push({ obj: tileObj });
     });
+    return refs;
   }
 
   private renderOpponentHand(
@@ -1602,15 +2078,16 @@ if ( uTableGroundAO > 0.001 ) {
     revealedHand: readonly TileInstance[] | undefined,
     reveal: boolean,
     seatStyle: { tileTheme: TileThemeId; backColor: string }
-  ): void {
+  ): Array<{ obj: THREE.Group; shadow: THREE.Mesh }> {
     const count = reveal && revealedHand ? revealedHand.length : handCount;
-    if (count <= 0) return;
+    if (count <= 0) return [];
 
     const oScale = 0.86;
     const spacing = TILE_W * oScale * 1.02;
     const totalW = (count - 1) * spacing;
     const startX = -totalW / 2;
     const zPos = 6.95;
+    const refs: Array<{ obj: THREE.Group; shadow: THREE.Mesh }> = [];
 
     for (let i = 0; i < count; i++) {
       const x = startX + i * spacing;
@@ -1619,33 +2096,34 @@ if ( uTableGroundAO > 0.001 ) {
         tileObj.scale.setScalar(oScale);
         tileObj.rotation.x = -Math.PI / 2;
         tileObj.position.set(x, (TILE_D * oScale) / 2, zPos);
-        seatGroup.add(
-          this.createContactShadow(
-            TILE_W * oScale * 1.38,
-            TILE_H * oScale * 1.32,
-            x,
-            0.004,
-            zPos
-          )
+        const shadow = this.createContactShadow(
+          TILE_W * oScale * 1.38,
+          TILE_H * oScale * 1.32,
+          x,
+          0.004,
+          zPos
         );
+        seatGroup.add(shadow);
         seatGroup.add(tileObj);
+        refs.push({ obj: tileObj, shadow });
       } else {
         const tileObj = this.createTileObject(-1, seatStyle, false, false, true);
         tileObj.scale.setScalar(oScale);
         // Unrotated tile has glossy themed back facing -Z (toward table center / viewer)
         tileObj.position.set(x, (TILE_H * oScale) / 2, zPos);
-        seatGroup.add(
-          this.createContactShadow(
-            TILE_W * oScale * 1.36,
-            TILE_D * oScale * 1.65,
-            x,
-            0.004,
-            zPos
-          )
+        const shadow = this.createContactShadow(
+          TILE_W * oScale * 1.36,
+          TILE_D * oScale * 1.65,
+          x,
+          0.004,
+          zPos
         );
+        seatGroup.add(shadow);
         seatGroup.add(tileObj);
+        refs.push({ obj: tileObj, shadow });
       }
     }
+    return refs;
   }
 
   // ===================== Input & Raycasting =====================
@@ -1678,6 +2156,7 @@ if ( uTableGroundAO > 0.001 ) {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.openingCeremony) return;
     this.updatePointerNDC(e);
     const hit = this.raycastAll();
 
@@ -1714,7 +2193,7 @@ if ( uTableGroundAO > 0.001 ) {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || this.openingCeremony) return;
     this.updatePointerNDC(e);
     const hit = this.raycastAll();
     if (hit && hit.role === 'hand' && hit.tileId !== undefined) {
@@ -1776,9 +2255,14 @@ if ( uTableGroundAO > 0.001 ) {
     this.curLookAt.lerp(camTarget.look, 0.08);
     this.camera.lookAt(this.curLookAt);
 
-    // Smooth hand tile elevation
-    for (const h of this.handItems) {
-      h.obj.position.y += (h.targetY - h.obj.position.y) * 0.25;
+    // Opening ceremony (dice -> sequential wall-to-hand dealing -> flowers & upright sort)
+    if (this.openingCeremony) {
+      this.updateOpeningCeremony(now);
+    } else {
+      // Smooth hand tile elevation
+      for (const h of this.handItems) {
+        h.obj.position.y += (h.targetY - h.obj.position.y) * 0.25;
+      }
     }
 
     // Bobbing & rotating latest discard golden crystal
@@ -1804,7 +2288,7 @@ if ( uTableGroundAO > 0.001 ) {
     };
 
     if (now < this.diceAnimUntil) {
-      const rem = (this.diceAnimUntil - now) / 1150;
+      const rem = (this.diceAnimUntil - now) / Math.max(1, this.diceAnimDuration);
       this.diceMeshes.forEach((d, idx) => {
         d.rotation.x += 0.26 * rem;
         d.rotation.y += 0.32 * rem;
@@ -1860,7 +2344,7 @@ if ( uTableGroundAO > 0.001 ) {
   };
 
   private broadcastHandScreenPositions(): void {
-    if (this.handItems.length === 0) {
+    if (this.openingCeremony || this.handItems.length === 0) {
       this.callbacks.onHandScreenPositions([]);
       return;
     }

@@ -88,13 +88,28 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(engine.players[0]!.flowers.map((f) => f.kind)).toEqual([codeToTileKind('1f')]);
     expect(engine.players[0]!.hand.some((t) => t.kind === codeToTileKind('1f'))).toBe(false);
     expect(engine.players[0]!.hand.some((t) => t.kind === codeToTileKind('8m'))).toBe(true);
+    // Wall head/tail tracking: 53 dealt from head, 1 initial flower replaced from tail
+    const viewAfterDeal = engine.getStateViewForSeat(0);
+    expect(viewAfterDeal.wallHeadDrawn).toBe(53);
+    expect(viewAfterDeal.wallTailDrawn).toBe(1);
+    expect(
+      (viewAfterDeal.wallHeadDrawn ?? 0) + (viewAfterDeal.wallTailDrawn ?? 0) + viewAfterDeal.wallRemaining
+    ).toBe(viewAfterDeal.wallTotal);
 
-    // Seat 0 discards 5z -> seat 1 draws 2f -> replaced by 9m!
+    // Seat 0 discards 5z -> seat 1 draws 2f (head +1) -> replaced by 9m (tail +1)!
     const tile5z = engine.players[0]!.hand.find((t) => t.kind === codeToTileKind('5z'))!;
     expect(engine.handleAction(0, { type: 'discard', tileId: tile5z.id }).ok).toBe(true);
     expect(engine.currentTurnSeat).toBe(1);
     expect(engine.players[1]!.flowers.map((f) => f.kind)).toEqual([codeToTileKind('2f')]);
     expect(engine.players[1]!.hand.some((t) => t.kind === codeToTileKind('9m'))).toBe(true);
+    const viewAfterMidFlower = engine.getStateViewForSeat(1);
+    expect(viewAfterMidFlower.wallHeadDrawn).toBe(54);
+    expect(viewAfterMidFlower.wallTailDrawn).toBe(2);
+    expect(
+      (viewAfterMidFlower.wallHeadDrawn ?? 0) +
+        (viewAfterMidFlower.wallTailDrawn ?? 0) +
+        viewAfterMidFlower.wallRemaining
+    ).toBe(viewAfterMidFlower.wallTotal);
   });
 
   it('enforces claim priority (Hu > Pong > Chi) and supports multi-hu (一炮多响)', () => {

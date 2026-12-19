@@ -90,6 +90,8 @@ export class MahjongGameEngine {
   public currentTurnSeat = 0;
   public wall: TileInstance[] = [];
   public wallTotal = 144;
+  public wallHeadDrawn = 0;
+  public wallTailDrawn = 0;
   public dice: [number, number] = [1, 1];
   public players: (SeatPlayer | null)[] = [null, null, null, null];
   public lastDiscard: { seat: number; tile: TileInstance } | null = null;
@@ -509,6 +511,8 @@ export class MahjongGameEngine {
     this.dealerSeat = 0;
     this.currentTurnSeat = 0;
     this.wall = [];
+    this.wallHeadDrawn = 0;
+    this.wallTailDrawn = 0;
     this.isKongBloomTurn = false;
     this.roundSettlement = null;
     this.pendingClaims = null;
@@ -545,6 +549,8 @@ export class MahjongGameEngine {
     const deck = customWall ? [...customWall] : shuffleDeck(createDeck(this.config.enableFlowers), this.rng);
     this.wall = deck;
     this.wallTotal = deck.length;
+    this.wallHeadDrawn = 0;
+    this.wallTailDrawn = 0;
 
     for (let s = 0; s < 4; s++) {
       const p = this.players[s]!;
@@ -561,11 +567,15 @@ export class MahjongGameEngine {
       for (let offset = 0; offset < 4; offset++) {
         const s = (this.dealerSeat + offset) % 4;
         const tile = this.wall.shift();
-        if (tile) this.players[s]!.hand.push(tile);
+        if (tile) {
+          this.wallHeadDrawn++;
+          this.players[s]!.hand.push(tile);
+        }
       }
     }
     const dealerExtra = this.wall.shift();
     if (dealerExtra) {
+      this.wallHeadDrawn++;
       this.players[this.dealerSeat]!.hand.push(dealerExtra);
       this.players[this.dealerSeat]!.drawnTileId = dealerExtra.id;
     }
@@ -588,7 +598,8 @@ export class MahjongGameEngine {
 
     this.currentTurnSeat = this.dealerSeat;
     this.phase = 'playing_turn';
-    this.refreshDeadline();
+    // Add 3s buffer to first turn deadline so players can enjoy the dice + dealing animation
+    this.refreshDeadline(3);
     this.emitEvent('round_start', this.dealerSeat, { dice: this.dice });
   }
 
@@ -603,6 +614,7 @@ export class MahjongGameEngine {
           p.flowers.push(flower);
           const rep = this.wall.pop();
           if (rep) {
+            this.wallTailDrawn++;
             p.hand.push(rep);
             if (seat === this.dealerSeat) p.drawnTileId = rep.id;
           }
@@ -612,10 +624,12 @@ export class MahjongGameEngine {
     }
   }
 
-  private refreshDeadline(): void {
+  private refreshDeadline(extraSec = 0): void {
     if (this.phase === 'playing_turn') {
       this.turnDeadline =
-        this.config.turnTimeoutSec > 0 ? Date.now() + this.config.turnTimeoutSec * 1000 : null;
+        this.config.turnTimeoutSec > 0
+          ? Date.now() + (this.config.turnTimeoutSec + extraSec) * 1000
+          : null;
     } else if (this.phase === 'waiting_claims') {
       this.turnDeadline =
         this.config.claimTimeoutSec > 0 ? Date.now() + this.config.claimTimeoutSec * 1000 : null;
@@ -1240,6 +1254,8 @@ export class MahjongGameEngine {
       this.finishRoundAsDraw();
       return;
     }
+    if (isKongDraw) this.wallTailDrawn++;
+    else this.wallHeadDrawn++;
 
     // Flower replacement loop (补花)
     while (this.config.enableFlowers && isFlowerTile(drawn.kind)) {
@@ -1254,6 +1270,7 @@ export class MahjongGameEngine {
         this.finishRoundAsDraw();
         return;
       }
+      this.wallTailDrawn++;
     }
 
     p.hand = sortTiles(p.hand);
@@ -1534,6 +1551,8 @@ export class MahjongGameEngine {
       currentTurnSeat: this.currentTurnSeat,
       wallRemaining: this.wall.length,
       wallTotal: this.wallTotal,
+      wallHeadDrawn: this.wallHeadDrawn,
+      wallTailDrawn: this.wallTailDrawn,
       dice: [...this.dice],
       players: playerViews,
       lastDiscard: this.lastDiscard,

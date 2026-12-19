@@ -212,7 +212,8 @@ function scheduleTimers(): void {
   }
 
   scheduledAutoKey = nextKey;
-  const delayMs = first.kind === 'bot' ? 680 : 480;
+  const isRoundOpening = engine.lastEvent?.type === 'round_start';
+  const delayMs = isRoundOpening ? 3350 : first.kind === 'bot' ? 680 : 480;
   autoActionTimer = setTimeout(() => {
     autoActionTimer = null;
     scheduledAutoKey = null;

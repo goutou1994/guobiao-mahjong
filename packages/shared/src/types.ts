@@ -222,6 +222,10 @@ export interface GameStateView {
   currentTurnSeat: number;
   wallRemaining: number;
   wallTotal: number;
+  /** Number of tiles drawn from the clockwise front of the wall (deal + normal draws) */
+  wallHeadDrawn?: number;
+  /** Number of tiles drawn from the counter-clockwise tail of the wall (flowers + kong replacements) */
+  wallTailDrawn?: number;
   dice: [number, number];
   players: (PlayerView | null)[];
   lastDiscard: { seat: number; tile: TileInstance } | null;

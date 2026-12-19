@@ -83,6 +83,20 @@ class MahjongSoundEngine {
     this.playClickTone(920, 0.045, 0.12, 0.015);
   }
 
+  /** Crisp light clack for each sequential wall-to-hand dealing grab */
+  public playDealTick(stepIdx = 0): void {
+    const pitch = 1050 + (stepIdx % 4) * 90;
+    this.playNoiseBurst(0.042, 2350 + (stepIdx % 4) * 140, 0.19);
+    this.playClickTone(pitch, 0.038, 0.13, 0.008);
+  }
+
+  /** Soft quick riffle sound when the hand finishes sorting upright */
+  public playSortSweep(): void {
+    for (let i = 0; i < 4; i++) {
+      this.playClickTone(1150 + i * 140, 0.032, 0.09, i * 0.028);
+    }
+  }
+
   public playDiscard(tileTheme?: string): void {
     // Crisp ivory-on-felt snap
     this.playNoiseBurst(0.06, 1750, 0.42);
