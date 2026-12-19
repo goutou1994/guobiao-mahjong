@@ -211,6 +211,18 @@ export interface LastActionEvent {
   timestamp: number;
 }
 
+export interface InviteGateView {
+  enabled: boolean;
+  /** Only populated for the seated host; omitted for guests/spectators */
+  invitePath?: string;
+  /** Epoch ms when the current invite link expires, or null if never expires */
+  expiresAt?: number | null;
+  /** Number of new devices that have activated the current invite link */
+  activationsUsed?: number;
+  /** Maximum device activations allowed (0 = unlimited) */
+  maxActivations?: number;
+}
+
 export interface GameStateView {
   phase: GamePhase;
   config: RoomConfig;
@@ -238,6 +250,8 @@ export interface GameStateView {
   serverAddresses: string[];
   /** True when server was started with --gm / GM_MODE=true */
   gmMode?: boolean;
+  /** Present when server invite-link gatekeeper is active */
+  inviteGate?: InviteGateView;
 }
 
 export type PlayerActionPayload =

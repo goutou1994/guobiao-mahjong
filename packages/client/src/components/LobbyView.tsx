@@ -5,9 +5,12 @@ import {
   Check,
   Copy,
   Crown,
+  Link2,
   Play,
   Plus,
+  RefreshCw,
   Settings2,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Users,
@@ -36,6 +39,7 @@ export const LobbyView: React.FC = () => {
   const removeBot = useGameStore((s) => s.removeBot);
   const kickOffline = useGameStore((s) => s.kickOffline);
   const startGame = useGameStore((s) => s.startGame);
+  const rotateInvite = useGameStore((s) => s.rotateInvite);
   const setShowGmModal = useGameStore((s) => s.setShowGmModal);
   const showToast = useGameStore((s) => s.showToast);
 
@@ -66,15 +70,32 @@ export const LobbyView: React.FC = () => {
     }
   };
 
-  const copyAddress = async (url: string) => {
+  const copyAddress = async (url: string, label = '局域网地址') => {
     try {
       await navigator.clipboard.writeText(url);
       setCopiedUrl(url);
-      showToast(`已复制局域网地址：${url}`);
+      showToast(`已复制${label}：${url}`);
       setTimeout(() => setCopiedUrl(null), 1800);
     } catch {
       showToast('复制失败，请手动选中复制');
     }
+  };
+
+  const inviteGate = gameState.inviteGate;
+  const fullInviteUrl =
+    inviteGate?.enabled && inviteGate.invitePath
+      ? `${window.location.origin}${inviteGate.invitePath}`
+      : null;
+
+  const formatExpiry = (expiresAt: number | null | undefined): string => {
+    if (!expiresAt) return '长期有效';
+    const remainMs = expiresAt - Date.now();
+    if (remainMs <= 0) return '已过期（请更换）';
+    const mins = Math.ceil(remainMs / 60000);
+    if (mins < 60) return `剩余 ${mins} 分钟`;
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return remMins > 0 ? `剩余 ${hours}h ${remMins}m` : `剩余 ${hours} 小时`;
   };
 
   const renderSwitch = (checked: boolean, disabled: boolean, onToggle: () => void) => (
@@ -453,27 +474,87 @@ export const LobbyView: React.FC = () => {
               )}
             </div>
 
-            {/* LAN Invite Box */}
-            {gameState.serverAddresses.length > 0 && (
-              <div className="px-3.5 py-2.5 rounded-xl bg-[#071124]/85 border border-[#d4a955]/25 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-[#9cb7de]">局域网联机入口：</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {gameState.serverAddresses.map((url) => (
-                    <button
-                      key={url}
-                      onClick={() => copyAddress(url)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#12264d] hover:bg-[#1a366b] border border-[#d4a955]/30 text-xs text-[#fae2a3] font-mono transition-colors"
-                    >
-                      <span>{url}</span>
-                      {copiedUrl === url ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-300" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5 text-[#c7a55b]" />
-                      )}
-                    </button>
-                  ))}
+            {/* Invite Gate Box (when --invite enabled) OR LAN Invite Box */}
+            {inviteGate?.enabled ? (
+              <div className="px-3.5 py-3 rounded-xl bg-[#071124]/90 border border-[#e5c176]/40 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#fae09e]">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>私密邀请门禁已开启</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-[#9cb7de]">
+                    <span>
+                      已激活 {inviteGate.activationsUsed ?? 0}
+                      {inviteGate.maxActivations && inviteGate.maxActivations > 0
+                        ? ` / ${inviteGate.maxActivations}`
+                        : ''}{' '}
+                      台设备
+                    </span>
+                    <span className="opacity-40">·</span>
+                    <span>{formatExpiry(inviteGate.expiresAt)}</span>
+                  </div>
                 </div>
+
+                {isHost && fullInviteUrl ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-[#050c1b] border border-[#2a4575] text-[11px] text-[#d6e4fb] font-mono truncate select-all">
+                        {fullInviteUrl}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyAddress(fullInviteUrl, '私密邀请链接')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ms-btn-gold text-xs font-extrabold shrink-0"
+                      >
+                        {copiedUrl === fullInviteUrl ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Link2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedUrl === fullInviteUrl ? '已复制' : '复制邀请链接'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={rotateInvite}
+                        title="生成新链接并使旧链接立即对新访客失效（不影响已入座好友）"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#12264d] hover:bg-[#1a366b] border border-[#d4a955]/35 text-xs text-[#f6dd9c] font-semibold transition-colors shrink-0"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>更换链接</span>
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-[#84a2ce]">
+                      直接访问端口将被静默拒绝（404）；好友点击此链接后自动获得通行凭证并跳转大厅。更换链接不会踢出已入座好友。
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[#8faad4]">
+                    仅房主可查看与更换私密邀请链接；如需拉新好友，请由房主复制链接分享。
+                  </p>
+                )}
               </div>
+            ) : (
+              gameState.serverAddresses.length > 0 && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#071124]/85 border border-[#d4a955]/25 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[#9cb7de]">局域网联机入口：</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {gameState.serverAddresses.map((url) => (
+                      <button
+                        key={url}
+                        onClick={() => copyAddress(url)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#12264d] hover:bg-[#1a366b] border border-[#d4a955]/30 text-xs text-[#fae2a3] font-mono transition-colors"
+                      >
+                        <span>{url}</span>
+                        {copiedUrl === url ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-300" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5 text-[#c7a55b]" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
             )}
           </div>
 

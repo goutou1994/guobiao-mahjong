@@ -14,13 +14,20 @@ import type {
   TileThemeId,
 } from '@mahjong/shared';
 import { MahjongGameEngine } from './gameEngine.js';
+import { InviteGate } from './inviteGate.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 function parseCliAndEnvConfig(): {
+  host: string;
   port: number;
   gmMode: boolean;
+  inviteEnabled: boolean;
+  inviteSecret?: string;
+  inviteTtlMinutes?: number;
+  maxInvites?: number;
+  publicUrl?: string;
   roomConfig: Partial<RoomConfig>;
 } {
   const args = process.argv.slice(2);
@@ -32,6 +39,8 @@ function parseCliAndEnvConfig(): {
     return undefined;
   };
 
+  const hostRaw = (getArg('--host') ?? process.env.HOST ?? '0.0.0.0').trim();
+  const host = hostRaw || '0.0.0.0';
   const rawPort = Number(getArg('--port') ?? process.env.PORT ?? 3000);
   const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535 ? rawPort : 3000;
   const gmMode =
@@ -40,6 +49,18 @@ function parseCliAndEnvConfig(): {
     process.env.GM_MODE === 'true' ||
     process.env.GM === '1' ||
     process.env.GM === 'true';
+
+  const inviteSecret = (getArg('--invite-secret') ?? process.env.INVITE_SECRET)?.trim() || undefined;
+  const inviteEnabled =
+    args.includes('--invite') ||
+    process.env.INVITE_MODE === 'true' ||
+    process.env.INVITE_MODE === '1' ||
+    Boolean(inviteSecret);
+  const inviteTtlRaw = getArg('--invite-ttl') ?? process.env.INVITE_TTL_MINUTES;
+  const maxInvitesRaw = getArg('--max-invites') ?? process.env.MAX_INVITES;
+  const publicUrlRaw = (getArg('--public-url') ?? process.env.PUBLIC_URL)?.trim();
+  const publicUrl = publicUrlRaw ? publicUrlRaw.replace(/\/+$/, '') : undefined;
+
   const turnTimeoutRaw = getArg('--turn-timeout') ?? process.env.TURN_TIMEOUT;
   const claimTimeoutRaw = getArg('--claim-timeout') ?? process.env.CLAIM_TIMEOUT;
   const offlineGraceRaw = getArg('--offline-grace') ?? process.env.OFFLINE_GRACE;
@@ -61,11 +82,29 @@ function parseCliAndEnvConfig(): {
   }
   if (noFlowers) roomConfig.enableFlowers = false;
 
-  return { port, gmMode, roomConfig };
+  const inviteTtlMinutes =
+    inviteTtlRaw !== undefined ? parseCliInt(inviteTtlRaw, 0, 43200, 720) : undefined;
+  const maxInvites =
+    maxInvitesRaw !== undefined ? parseCliInt(maxInvitesRaw, 0, 500, 0) : undefined;
+
+  return {
+    host,
+    port,
+    gmMode,
+    inviteEnabled,
+    inviteSecret,
+    inviteTtlMinutes,
+    maxInvites,
+    publicUrl,
+    roomConfig,
+  };
 }
 
-function getLocalAddresses(port: number): string[] {
+function getLocalAddresses(port: number, bindHost: string): string[] {
   const urls: string[] = [`http://localhost:${port}`];
+  if (bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1') {
+    return urls;
+  }
   const nets = os.networkInterfaces();
   for (const name of Object.keys(nets)) {
     for (const net of nets[name] ?? []) {
@@ -77,15 +116,37 @@ function getLocalAddresses(port: number): string[] {
   return urls;
 }
 
-const { port, gmMode, roomConfig } = parseCliAndEnvConfig();
+const {
+  host,
+  port,
+  gmMode,
+  inviteEnabled,
+  inviteSecret,
+  inviteTtlMinutes,
+  maxInvites,
+  publicUrl,
+  roomConfig,
+} = parseCliAndEnvConfig();
 const engine = new MahjongGameEngine(roomConfig);
 engine.gmMode = gmMode;
-const addresses = getLocalAddresses(port);
+const addresses = getLocalAddresses(port, host);
 engine.serverAddresses = addresses;
 
+const inviteGate = new InviteGate({
+  enabled: inviteEnabled,
+  secret: inviteSecret,
+  ttlMinutes: inviteTtlMinutes,
+  maxActivations: maxInvites,
+});
+
 const app = express();
-app.use(cors());
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+if (!inviteGate.enabled) {
+  app.use(cors());
+}
 app.use(express.json());
+app.use(inviteGate.createHttpMiddleware());
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, phase: engine.phase, addresses });
@@ -103,8 +164,10 @@ if (fs.existsSync(clientDistDir)) {
 
 const httpServer = http.createServer(app);
 const io = new Server(httpServer, {
-  cors: { origin: '*' },
+  ...(inviteGate.enabled ? {} : { cors: { origin: '*' } }),
+  allowRequest: inviteGate.createEngineAllowRequest(),
 });
+io.use(inviteGate.createSocketMiddleware());
 
 const socketToToken = new Map<string, string>();
 const offlineTimers = new Map<string, NodeJS.Timeout>();
@@ -158,14 +221,27 @@ function scheduleOfflineTimer(token: string): void {
   offlineTimers.set(token, timer);
 }
 
+function buildStateViewForSeat(seat: number | null) {
+  const view = engine.getStateViewForSeat(seat);
+  if (inviteGate.enabled) {
+    const isHost = seat !== null && Boolean(engine.players[seat]?.isHost);
+    view.inviteGate = inviteGate.getViewForClient(isHost);
+  }
+  return view;
+}
+
 function broadcastState(): void {
   for (const [, socket] of io.sockets.sockets) {
     const token = socketToToken.get(socket.id);
     const seat = token ? engine.findSeatByToken(token) : null;
-    socket.emit('game:state', engine.getStateViewForSeat(seat));
+    socket.emit('game:state', buildStateViewForSeat(seat));
   }
   scheduleTimers();
 }
+
+inviteGate.setOnActivation(() => {
+  broadcastState();
+});
 
 function scheduleTimers(): void {
   if (deadlineTimer) {
@@ -253,7 +329,7 @@ function scheduleTimers(): void {
 
 io.on('connection', (socket) => {
   // Send initial spectator state
-  socket.emit('game:state', engine.getStateViewForSeat(null));
+  socket.emit('game:state', buildStateViewForSeat(null));
 
   socket.on(
     'room:join',
@@ -431,6 +507,23 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('room:rotate_invite', () => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    if (!inviteGate.enabled) {
+      socket.emit('room:error', '当前未开启邀请链接门禁模式。');
+      return;
+    }
+    const seat = engine.findSeatByToken(token);
+    if (seat === null || !engine.players[seat]?.isHost) {
+      socket.emit('room:error', '仅房主可以更换邀请链接。');
+      return;
+    }
+    inviteGate.rotateInvite();
+    console.log(`[mahjong] 房主已更换新邀请路径: ${inviteGate.getInvitePath()}`);
+    broadcastState();
+  });
+
   socket.on('game:toggle_autoplay', (payload?: { enabled?: boolean }) => {
     const token = socketToToken.get(socket.id);
     if (!token) return;
@@ -501,12 +594,32 @@ function shutdownGracefully(signal: string): void {
 process.on('SIGINT', () => shutdownGracefully('SIGINT'));
 process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
 
-httpServer.listen(port, '0.0.0.0', () => {
+httpServer.listen(port, host, () => {
   console.log('\n======================================================');
   console.log('  中国国标麻将（WebGL 3D 多人联机版）服务已启动！');
   console.log('======================================================');
-  for (const url of addresses) {
-    console.log(`  访问地址: ${url}`);
+  console.log(`  监听地址: ${host}:${port}`);
+  if (inviteGate.enabled) {
+    const inviteToken = inviteGate.getInviteToken();
+    const invitePath = inviteGate.getInvitePath();
+    console.log('  安全门禁: [已开启邀请链接模式] 未携带有效通行证的直接访问将返回 404');
+    console.log(`  邀请密钥: ${inviteToken}`);
+    if (publicUrl) {
+      console.log(`  邀请链接: ${publicUrl}${invitePath}`);
+    } else {
+      for (const url of addresses) {
+        console.log(`  邀请链接: ${url}${invitePath}`);
+      }
+      console.log(`  邀请路径: ${invitePath}（公网访问请拼为 http://<公网IP>:${port}${invitePath}）`);
+    }
+    const ttlLabel = inviteGate.ttlMinutes > 0 ? `${inviteGate.ttlMinutes} 分钟` : '永不过期';
+    const capLabel =
+      inviteGate.maxActivations > 0 ? `最多 ${inviteGate.maxActivations} 台设备` : '不限设备数';
+    console.log(`  链接策略: 有效期 ${ttlLabel} | 激活上限 ${capLabel}`);
+  } else {
+    for (const url of addresses) {
+      console.log(`  访问地址: ${url}`);
+    }
   }
   console.log(
     `  默认配置: 8番起和(含花牌) | 花牌:${engine.config.enableFlowers ? '开' : '关'} | 计分:${engine.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} | 出牌:${engine.config.turnTimeoutSec || '不限时'}s | 响应:${engine.config.claimTimeoutSec || '不限时'}s${gmMode ? ' | [GM 调试模式已开启]' : ''}`

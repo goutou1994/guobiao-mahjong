@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "npm run build -w @mahjong/shared && concurrently -n shared,server,client -c cyan,green,magenta \"npm run dev -w @mahjong/shared\" \"npm run dev -w @mahjong/server\" \"npm run dev -w @mahjong/client\"",
     "build": "npm run build -w @mahjong/shared && npm run build -w @mahjong/server && npm run build -w @mahjong/client",
-    "start": "npm run start -w @mahjong/server",
+    "start": "node packages/server/dist/index.js",
     "start:gm": "node packages/server/dist/index.js --gm",
     "dev:gm": "npm run build -w @mahjong/shared && concurrently -n shared,server,client -c cyan,green,magenta \"npm run dev -w @mahjong/shared\" \"tsx watch packages/server/src/index.ts --gm\" \"npm run dev -w @mahjong/client\"",
     "test": "vitest run",

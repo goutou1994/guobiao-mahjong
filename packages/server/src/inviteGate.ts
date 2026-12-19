@@ -1,0 +1,383 @@
+import crypto from 'node:crypto';
+import type http from 'node:http';
+import type { NextFunction, Request, Response } from 'express';
+import type { Socket } from 'socket.io';
+import type { InviteGateView } from '@mahjong/shared';
+
+export const INVITE_COOKIE_NAME = 'mcr_gate';
+
+const DEFAULT_TTL_MINUTES = 720; // 12 hours
+const DEFAULT_SESSION_HOURS = 24;
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+const RATE_LIMIT_MAX_FAILURES = 10;
+const RATE_LIMIT_BLOCK_MS = 15 * 60 * 1000; // 15 minutes
+const RATE_LIMIT_MAX_ENTRIES = 4096;
+
+export interface InviteGateOptions {
+  enabled: boolean;
+  /** Fixed invite secret; auto-generated when omitted or blank */
+  secret?: string;
+  /** Invite link lifetime in minutes (0 = never expires, default 720) */
+  ttlMinutes?: number;
+  /** Max new devices that can activate the current invite link (0 = unlimited) */
+  maxActivations?: number;
+  /** Issued session cookie lifetime in hours (default 24) */
+  sessionHours?: number;
+  /** Injectable clock for deterministic testing */
+  now?: () => number;
+  /** Optional callback fired when a new device activates the invite link */
+  onActivation?: () => void;
+}
+
+interface RateLimitEntry {
+  failures: number;
+  windowStart: number;
+  blockedUntil: number;
+}
+
+function sha256(input: string): Buffer {
+  return crypto.createHash('sha256').update(input, 'utf8').digest();
+}
+
+function safeEqualString(a: string, b: string): boolean {
+  return crypto.timingSafeEqual(sha256(a), sha256(b));
+}
+
+function generateRandomToken(bytes = 24): string {
+  return crypto.randomBytes(bytes).toString('base64url');
+}
+
+export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (!key) continue;
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const forwarded = req.headers['x-forwarded-proto'];
+  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  if (!raw) return false;
+  const first = raw.split(',')[0]?.trim().toLowerCase();
+  return first === 'https';
+}
+
+function getClientIp(req: Request): string {
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function sendSilentNotFound(res: Response): void {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(404).type('text/plain').end();
+}
+
+export class InviteGate {
+  public readonly enabled: boolean;
+  public readonly ttlMinutes: number;
+  public readonly maxActivations: number;
+  public readonly sessionHours: number;
+
+  private inviteToken: string;
+  private readonly signingKey: Buffer;
+  private createdAt: number;
+  private expiresAt: number | null;
+  private activationsUsed = 0;
+  private readonly now: () => number;
+  private onActivation?: () => void;
+  private readonly rateLimits = new Map<string, RateLimitEntry>();
+
+  constructor(options: InviteGateOptions) {
+    this.enabled = Boolean(options.enabled);
+    this.now = options.now ?? (() => Date.now());
+    this.onActivation = options.onActivation;
+    this.ttlMinutes =
+      options.ttlMinutes !== undefined && Number.isFinite(options.ttlMinutes)
+        ? Math.max(0, Math.floor(options.ttlMinutes))
+        : DEFAULT_TTL_MINUTES;
+    this.maxActivations =
+      options.maxActivations !== undefined && Number.isFinite(options.maxActivations)
+        ? Math.max(0, Math.floor(options.maxActivations))
+        : 0;
+    this.sessionHours =
+      options.sessionHours !== undefined && Number.isFinite(options.sessionHours)
+        ? Math.max(1, Math.floor(options.sessionHours))
+        : DEFAULT_SESSION_HOURS;
+
+    const trimmedSecret = typeof options.secret === 'string' ? options.secret.trim() : '';
+    this.inviteToken = trimmedSecret.length > 0 ? trimmedSecret : generateRandomToken(24);
+    this.signingKey = crypto.randomBytes(32);
+
+    this.createdAt = this.now();
+    this.expiresAt = this.ttlMinutes > 0 ? this.createdAt + this.ttlMinutes * 60 * 1000 : null;
+  }
+
+  public getInviteToken(): string {
+    return this.inviteToken;
+  }
+
+  public getInvitePath(): string {
+    return `/join/${encodeURIComponent(this.inviteToken)}`;
+  }
+
+  public getExpiresAt(): number | null {
+    return this.expiresAt;
+  }
+
+  public setOnActivation(cb: (() => void) | undefined): void {
+    this.onActivation = cb;
+  }
+
+  public getActivationsUsed(): number {
+    return this.activationsUsed;
+  }
+
+  /**
+   * Generate a brand-new invite link immediately.
+   * Old links stop working for new visitors; existing authenticated session cookies remain valid.
+   */
+  public rotateInvite(): string {
+    this.inviteToken = generateRandomToken(24);
+    this.createdAt = this.now();
+    this.expiresAt = this.ttlMinutes > 0 ? this.createdAt + this.ttlMinutes * 60 * 1000 : null;
+    this.activationsUsed = 0;
+    return this.inviteToken;
+  }
+
+  public getViewForClient(isHost: boolean): InviteGateView | undefined {
+    if (!this.enabled) return undefined;
+    return {
+      enabled: true,
+      ...(isHost ? { invitePath: this.getInvitePath() } : {}),
+      expiresAt: this.expiresAt,
+      activationsUsed: this.activationsUsed,
+      maxActivations: this.maxActivations,
+    };
+  }
+
+  public createSessionCookieValue(): string {
+    const deviceId = generateRandomToken(12);
+    const expiresAt = this.now() + this.sessionHours * 3600 * 1000;
+    const payload = `${deviceId}.${expiresAt}`;
+    const sig = crypto.createHmac('sha256', this.signingKey).update(payload).digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  public verifySessionCookieValue(value: string | undefined): boolean {
+    if (!value || typeof value !== 'string') return false;
+    const parts = value.split('.');
+    if (parts.length !== 3) return false;
+    const [deviceId, expRaw, sig] = parts;
+    if (!deviceId || !expRaw || !sig) return false;
+    if (!/^\d+$/.test(expRaw)) return false;
+
+    const expiresAt = Number(expRaw);
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= this.now()) {
+      return false;
+    }
+
+    const payload = `${deviceId}.${expRaw}`;
+    const expectedSig = crypto
+      .createHmac('sha256', this.signingKey)
+      .update(payload)
+      .digest('base64url');
+    return safeEqualString(sig, expectedSig);
+  }
+
+  public verifyCookieHeader(cookieHeader: string | undefined): boolean {
+    if (!this.enabled) return true;
+    const cookies = parseCookies(cookieHeader);
+    return this.verifySessionCookieValue(cookies[INVITE_COOKIE_NAME]);
+  }
+
+  public buildSetCookieHeader(cookieValue: string, isHttps: boolean): string {
+    const maxAgeSec = this.sessionHours * 3600;
+    const attrs = [
+      `${INVITE_COOKIE_NAME}=${cookieValue}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      `Max-Age=${maxAgeSec}`,
+    ];
+    if (isHttps) {
+      attrs.push('Secure');
+    }
+    return attrs.join('; ');
+  }
+
+  private isRateLimited(ip: string): boolean {
+    const entry = this.rateLimits.get(ip);
+    if (!entry) return false;
+    const now = this.now();
+    if (entry.blockedUntil > now) {
+      return true;
+    }
+    if (now - entry.windowStart > RATE_LIMIT_WINDOW_MS) {
+      this.rateLimits.delete(ip);
+    }
+    return false;
+  }
+
+  private recordFailedAttempt(ip: string): void {
+    const now = this.now();
+    this.pruneRateLimits(now);
+
+    const existing = this.rateLimits.get(ip);
+    if (!existing || now - existing.windowStart > RATE_LIMIT_WINDOW_MS) {
+      this.rateLimits.set(ip, {
+        failures: 1,
+        windowStart: now,
+        blockedUntil: 0,
+      });
+      return;
+    }
+
+    existing.failures += 1;
+    if (existing.failures >= RATE_LIMIT_MAX_FAILURES) {
+      existing.blockedUntil = now + RATE_LIMIT_BLOCK_MS;
+    }
+  }
+
+  private pruneRateLimits(now: number): void {
+    if (this.rateLimits.size < RATE_LIMIT_MAX_ENTRIES) return;
+    for (const [key, entry] of this.rateLimits.entries()) {
+      if (entry.blockedUntil <= now && now - entry.windowStart > RATE_LIMIT_WINDOW_MS) {
+        this.rateLimits.delete(key);
+      }
+    }
+    // Hard cap fallback: evict oldest entries if still full
+    while (this.rateLimits.size >= RATE_LIMIT_MAX_ENTRIES) {
+      const oldestKey = this.rateLimits.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.rateLimits.delete(oldestKey);
+    }
+  }
+
+  private verifyInviteToken(candidate: string): boolean {
+    if (!candidate) return false;
+    if (this.expiresAt !== null && this.now() >= this.expiresAt) {
+      return false;
+    }
+    return safeEqualString(candidate, this.inviteToken);
+  }
+
+  public createHttpMiddleware() {
+    return (req: Request, res: Response, next: NextFunction): void => {
+      if (!this.enabled) {
+        next();
+        return;
+      }
+
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+
+      // Handle invite redemption: GET /join/:token (exact single path segment)
+      if (req.method === 'GET' && req.path.startsWith('/join/')) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+
+        const rawSegment = req.path.slice('/join/'.length);
+        // Reject nested paths like /join/foo/bar
+        if (!rawSegment || rawSegment.includes('/')) {
+          sendSilentNotFound(res);
+          return;
+        }
+
+        const ip = getClientIp(req);
+        if (this.isRateLimited(ip)) {
+          sendSilentNotFound(res);
+          return;
+        }
+
+        let candidate: string;
+        try {
+          candidate = decodeURIComponent(rawSegment);
+        } catch {
+          this.recordFailedAttempt(ip);
+          sendSilentNotFound(res);
+          return;
+        }
+
+        if (!this.verifyInviteToken(candidate)) {
+          this.recordFailedAttempt(ip);
+          sendSilentNotFound(res);
+          return;
+        }
+
+        // If this device already holds a valid session cookie, don't consume another activation slot
+        const alreadyAuthed = this.verifyCookieHeader(req.headers.cookie);
+        if (!alreadyAuthed) {
+          if (this.maxActivations > 0 && this.activationsUsed >= this.maxActivations) {
+            sendSilentNotFound(res);
+            return;
+          }
+          this.activationsUsed += 1;
+          this.onActivation?.();
+        }
+
+        const cookieVal = this.createSessionCookieValue();
+        res.setHeader('Set-Cookie', this.buildSetCookieHeader(cookieVal, isHttpsRequest(req)));
+        res.redirect(302, '/');
+        return;
+      }
+
+      // All other HTTP routes require a valid signed session cookie
+      if (this.verifyCookieHeader(req.headers.cookie)) {
+        next();
+        return;
+      }
+
+      sendSilentNotFound(res);
+    };
+  }
+
+  /**
+   * Engine.IO `allowRequest` hook: blocks unauthorized HTTP polling & WebSocket upgrades
+   * before an Engine.IO session or sid is ever created.
+   */
+  public createEngineAllowRequest() {
+    return (
+      req: http.IncomingMessage,
+      fn: (err: string | null | undefined, success: boolean) => void
+    ): void => {
+      if (!this.enabled) {
+        fn(null, true);
+        return;
+      }
+      if (this.verifyCookieHeader(req.headers.cookie)) {
+        fn(null, true);
+        return;
+      }
+      fn('Unauthorized', false);
+    };
+  }
+
+  /**
+   * Socket.IO namespace middleware (defense in depth alongside `allowRequest`).
+   */
+  public createSocketMiddleware() {
+    return (socket: Socket, next: (err?: Error) => void): void => {
+      if (!this.enabled) {
+        next();
+        return;
+      }
+      if (this.verifyCookieHeader(socket.handshake.headers.cookie)) {
+        next();
+        return;
+      }
+      next(new Error('Unauthorized'));
+    };
+  }
+}

@@ -63,7 +63,54 @@ npm run dev:gm
 
 或使用环境变量：`PORT`、`TURN_TIMEOUT`、`CLAIM_TIMEOUT`、`SCORING_MODE`、`ENABLE_FLOWERS=false`。
 
-### 4. 运行自动化单元测试
+### 4. 公网服务器部署（无需域名 · 私密邀请链接模式）
+
+如果要在云服务器公网联机，强烈建议开启内置的 **邀请链接门禁模式（`--invite`）**：
+- 直接访问服务器端口、首页、静态资源、API 或 WebSocket 时，未携带有效通行证的请求一律返回静默空 `404`（不暴露任何 HTML / 麻将指纹）。
+- 只有通过房主分享的 `/join/<随机密钥>` 邀请链接进入的好友，才会由服务端签发 `HttpOnly` 通行证 Cookie 并自动跳转到干净的 `/` 大厅（地址栏不残留密钥）。
+- 支持**链接有效期**、**最大激活设备数限制**、**暴力猜解限流**，且房主可在大厅一键**复制邀请链接**或**更换新链接**（更换后旧链接对新访客立即失效，已入座好友不受影响）。
+
+#### 方案 A：Cloudflare Quick Tunnel（强烈推荐，免域名、免账号、零开放公网端口、自带 HTTPS）
+
+服务器防火墙可以**不开放任何入站端口**，游戏只监听本机回环地址 `127.0.0.1`：
+
+```bash
+# 1. 构建并仅监听本机 127.0.0.1 + 开启邀请门禁（最多允许 6 台设备激活）
+npm run build
+npm start -- --host 127.0.0.1 --port 3000 --invite --max-invites 6
+
+# 2. 在另一个终端（或 tmux/screen）启动 Cloudflare 临时隧道（需安装 cloudflared，无需登录账号）
+cloudflared tunnel --url http://127.0.0.1:3000
+```
+
+操作步骤：
+1. 从 `cloudflared` 输出中获取临时 HTTPS 域名（如 `https://xxx-yyy.trycloudflare.com`）；
+2. 从游戏服务端控制台获取邀请路径（如 `/join/AbCdEf...`），拼接为 `https://xxx-yyy.trycloudflare.com/join/AbCdEf...`；
+3. 房主先用浏览器打开该链接入座后，即可在游戏大厅直接点击 **「复制邀请链接」** 发给好友（也可以随时点击 **「更换链接」**）。
+
+#### 方案 B：直接公网 IP + 非标准端口 + 邀请门禁
+
+如果不方便使用隧道，也可直接在服务器防火墙仅放行一个非标准端口（如 `18888`），并开启门禁与激活上限：
+
+```bash
+npm run build
+npm start -- --port 18888 --invite --max-invites 6 --invite-ttl 720
+```
+
+然后把 `http://<你的服务器公网IP>:18888/join/<控制台输出的密钥>` 发给好友即可（系统会自动检测 HTTP/HTTPS 协议以兼容无域名直连）。
+
+#### 邀请门禁全部参数 / 环境变量
+
+| 命令行参数 | 环境变量 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `--invite` | `INVITE_MODE=true` | 关闭 | 开启邀请链接门禁（局域网默认关闭） |
+| `--host` | `HOST` | `0.0.0.0` | 监听地址（配合隧道/反代时设为 `127.0.0.1`） |
+| `--invite-secret` | `INVITE_SECRET` | 启动随机生成 | 指定固定邀请密钥（设置后自动开启门禁） |
+| `--invite-ttl` | `INVITE_TTL_MINUTES` | `720`（12小时） | 邀请链接有效期（分钟，`0` 表示永不过期） |
+| `--max-invites` | `MAX_INVITES` | `0`（不限） | 当前邀请链接最多可激活的新设备数（推荐设为 `6`） |
+| `--public-url` | `PUBLIC_URL` | 无 | 可选公网前缀（用于启动日志直接拼出完整链接） |
+
+### 5. 运行自动化单元测试
 
 ```bash
 npm test

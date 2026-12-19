@@ -126,6 +126,7 @@ interface GameStoreState {
   startGame: () => void;
   nextRound: () => void;
   returnLobby: () => void;
+  rotateInvite: () => void;
   sendAction: (action: PlayerActionPayload) => void;
   toggleAutoPlay: (enabled?: boolean) => void;
 
@@ -223,6 +224,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     socket.on('disconnect', () => {
       set({ connected: false });
+    });
+
+    socket.on('connect_error', (err: Error) => {
+      set({ connected: false });
+      if (err?.message === 'Unauthorized') {
+        get().showToast('通行凭证已失效，请重新打开房主分享的邀请链接。');
+      }
     });
 
     socket.on('room:error', (msg: string) => {
@@ -428,6 +436,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   returnLobby: () => {
     get().socket?.emit('room:return_lobby');
+  },
+
+  rotateInvite: () => {
+    get().socket?.emit('room:rotate_invite');
+    get().showToast('已生成新的邀请链接，旧链接对新访客已失效！');
   },
 
   sendAction: (action) => {
