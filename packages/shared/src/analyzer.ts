@@ -85,6 +85,8 @@ export interface StrategyRecommendation {
   title: string;
   tag: '最快听牌' | '稳达8番' | '高番路线';
   targetFans: string[];
+  /** Canonical FanIds referenced by this route (primary target fan first) for inline encyclopedia lookup */
+  targetFanIds: FanId[];
   estimatedFan: number;
   shanten: number;
   recommendedDiscards: TileKind[];
@@ -94,6 +96,18 @@ export interface StrategyRecommendation {
 }
 
 const SUIT_NAMES = ['万', '筒', '条'];
+
+function toValidFanIds(ids: readonly string[]): FanId[] {
+  const result: FanId[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!seen.has(id) && FAN_MAP.has(id as FanId)) {
+      seen.add(id);
+      result.push(id as FanId);
+    }
+  }
+  return result;
+}
 
 /**
  * Helper: Build visible counts array (length 34) strictly from public information + own concealed hand.
@@ -1065,6 +1079,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: '当前可直接自摸和牌！',
         tag: '稳达8番',
         targetFans: selfHu.fans.slice(0, 4).map((f) => `${f.name}(${f.points * f.count}番)`),
+        targetFanIds: toValidFanIds(selfHu.fans.slice(0, 4).map((f) => f.id)),
         estimatedFan: selfHu.totalFan,
         shanten: -1,
         recommendedDiscards: [],
@@ -1099,19 +1114,20 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       const bestValidWaits = bestOpt.waits
         .filter((w) => w.meetsMinimumDiscard || w.meetsMinimumSelfDraw)
         .sort((a, b) => b.remainingCount - a.remainingCount || b.selfDrawScore.totalFan - a.selfDrawScore.totalFan);
-      const topFans = (
-        bestValidWaits[0]?.discardScore.meetsMinimum
-          ? bestValidWaits[0].discardScore.fans
-          : bestValidWaits[0]?.selfDrawScore.fans ?? []
-      )
+      const bestWaitFans = bestValidWaits[0]?.discardScore.meetsMinimum
+        ? bestValidWaits[0].discardScore.fans
+        : bestValidWaits[0]?.selfDrawScore.fans ?? [];
+      const topFans = bestWaitFans
         .slice(0, 3)
         .map((f) => `${f.name}(${f.points * f.count}番)`);
+      const topFanIds = toValidFanIds(bestWaitFans.slice(0, 4).map((f) => f.id));
 
       routes.push({
         id: 'fastest',
         title: '直接听牌起和',
         tag: '稳达8番',
         targetFans: topFans.length ? topFans : ['已达 8 番起和听牌'],
+        targetFanIds: topFanIds,
         estimatedFan: bestOpt.maxFan,
         shanten: 0,
         recommendedDiscards: validDiscardTenpai.slice(0, 2).map((o) => o.discardKind),
@@ -1129,19 +1145,20 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       const maxFan = Math.max(
         ...sortedWaits.map((w) => Math.max(w.discardScore.totalFan, w.selfDrawScore.totalFan))
       );
-      const topFans = (
-        sortedWaits[0].discardScore.meetsMinimum
-          ? sortedWaits[0].discardScore.fans
-          : sortedWaits[0].selfDrawScore.fans
-      )
+      const bestWaitFans = sortedWaits[0].discardScore.meetsMinimum
+        ? sortedWaits[0].discardScore.fans
+        : sortedWaits[0].selfDrawScore.fans;
+      const topFans = bestWaitFans
         .slice(0, 3)
         .map((f) => `${f.name}(${f.points * f.count}番)`);
+      const topFanIds = toValidFanIds(bestWaitFans.slice(0, 4).map((f) => f.id));
 
       routes.push({
         id: 'fastest',
         title: '当前已有效听牌',
         tag: '稳达8番',
         targetFans: topFans.length ? topFans : ['已达 8 番起和听牌'],
+        targetFanIds: topFanIds,
         estimatedFan: maxFan,
         shanten: 0,
         recommendedDiscards: [],
@@ -1185,6 +1202,11 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         targetFans: live.confirmedFans.length
           ? live.confirmedFans.slice(0, 3).map((f) => f.name)
           : ['平和/断幺/门前清组合'],
+        targetFanIds: live.confirmedFans.length
+          ? Array.from(new Set(live.confirmedFans.slice(0, 4).map((f) => f.id)))
+          : useSevenPairsForFast
+            ? ['qi_dui']
+            : ['ping_he', 'duan_yao', 'men_qian_qing'],
         estimatedFan: Math.max(estBase, maxTenpaiFan),
         shanten: evalFast.bestShanten,
         recommendedDiscards: evalFast.recommendedDiscards,
@@ -1358,6 +1380,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: `${SUIT_NAMES[bestHalfSuit]}混一色路线`,
         tag: est >= 8 ? '稳达8番' : '高番路线',
         targetFans: ['混一色(6番)', '箭刻/风刻/花牌凑番'],
+        targetFanIds: ['hun_yi_se', 'jian_ke', 'quan_feng_ke', 'men_feng_ke'],
         estimatedFan: est,
         shanten: bestHalfEval.bestShanten,
         recommendedDiscards: bestHalfEval.recommendedDiscards,
@@ -1409,6 +1432,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: `${SUIT_NAMES[bestFullSuit]}清一色冲高番`,
         tag: '高番路线',
         targetFans: ['清一色(24番)'],
+        targetFanIds: ['qing_yi_se'],
         estimatedFan: 24 + flowerCount + fullExtra,
         shanten: bestFullEval.bestShanten,
         recommendedDiscards: bestFullEval.recommendedDiscards,
@@ -1462,6 +1486,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: `${SUIT_NAMES[bestDragonSuit]}清龙（16番）`,
         tag: bestDragonEval.bestShanten <= 1 ? '稳达8番' : '高番路线',
         targetFans: ['清龙(16番)'],
+        targetFanIds: ['qing_long'],
         estimatedFan: 16 + flowerCount + (isClosed ? 2 : 0) + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th),
         shanten: bestDragonEval.bestShanten,
         recommendedDiscards: bestDragonEval.recommendedDiscards,
@@ -1508,6 +1533,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: `三色三同顺 ${bestRank}${bestRank + 1}${bestRank + 2}（8番）`,
         tag: '稳达8番',
         targetFans: ['三色三同顺(8番)', '平和/断幺/花牌'],
+        targetFanIds: ['san_se_san_tong_shun', 'ping_he', 'duan_yao'],
         estimatedFan: 8 + flowerCount + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th) + (isClosed ? 2 : 0),
         shanten: bestMixedEval.bestShanten,
         recommendedDiscards: bestMixedEval.recommendedDiscards,
@@ -1555,6 +1581,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: '花龙三色一条龙（8番）',
         tag: '稳达8番',
         targetFans: ['花龙(8番)', '平和/门清/花牌'],
+        targetFanIds: ['hua_long', 'ping_he', 'men_qian_qing'],
         estimatedFan: 8 + flowerCount + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th) + (isClosed ? 2 : 0),
         shanten: bestHuaEval.bestShanten,
         recommendedDiscards: bestHuaEval.recommendedDiscards,
@@ -1614,6 +1641,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: `${SUIT_NAMES[bestInfo.suit]}一色三步高（16番）`,
         tag: bestStepEval.bestShanten <= 1 ? '稳达8番' : '高番路线',
         targetFans: ['一色三步高(16番)', '平和/断幺/花牌'],
+        targetFanIds: ['yi_se_san_bu_gao', 'ping_he', 'duan_yao'],
         estimatedFan: 16 + flowerCount + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th) + (isClosed ? 2 : 0),
         shanten: bestStepEval.bestShanten,
         recommendedDiscards: bestStepEval.recommendedDiscards,
@@ -1673,6 +1701,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: '三色三步高（6番+）',
         tag: est >= 8 ? '稳达8番' : '最快听牌',
         targetFans: ['三色三步高(6番)', '平和/断幺/门清/花牌'],
+        targetFanIds: ['san_se_san_bu_gao', 'ping_he', 'duan_yao', 'men_qian_qing'],
         estimatedFan: est,
         shanten: bestMixedStepEval.bestShanten,
         recommendedDiscards: bestMixedStepEval.recommendedDiscards,
@@ -1704,6 +1733,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: '七对子（24番）',
         tag: eval7.bestShanten <= 1 ? '稳达8番' : '高番路线',
         targetFans: ['七对(24番)'],
+        targetFanIds: ['qi_dui'],
         estimatedFan: 24 + flowerCount,
         shanten: eval7.bestShanten,
         recommendedDiscards: eval7.recommendedDiscards,
@@ -1739,6 +1769,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: '碰碰和路线',
         tag: est >= 8 ? '稳达8番' : '高番路线',
         targetFans: ['碰碰和(6番)', '双暗刻/箭刻/幺九刻'],
+        targetFanIds: ['peng_peng_he', 'shuang_an_ke', 'jian_ke', 'yao_jiu_ke'],
         estimatedFan: est,
         shanten: evalPung.bestShanten,
         recommendedDiscards: evalPung.recommendedDiscards,
@@ -1772,6 +1803,9 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         targetFans: pingHeCompatible
           ? ['断幺(2番)', '平和(2番)', '门前清/不求人/一般高']
           : ['断幺(2番)', '碰碰和/双暗刻/花牌'],
+        targetFanIds: pingHeCompatible
+          ? ['duan_yao', 'ping_he', 'men_qian_qing', 'yi_ban_gao']
+          : ['duan_yao', 'peng_peng_he', 'shuang_an_ke'],
         estimatedFan: est,
         shanten: evalSimple.bestShanten,
         recommendedDiscards: evalSimple.recommendedDiscards,
@@ -1806,6 +1840,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: '全带幺路线（4番+）',
         tag: est >= 8 ? '稳达8番' : '最快听牌',
         targetFans: ['全带幺(4番)', '箭刻/风刻/幺九刻/花牌'],
+        targetFanIds: ['quan_dai_yao', 'jian_ke', 'yao_jiu_ke'],
         estimatedFan: est,
         shanten: evalOutside.bestShanten,
         recommendedDiscards: evalOutside.recommendedDiscards,
@@ -1849,6 +1884,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
           title: '组合龙（12番）',
           tag: '稳达8番',
           targetFans: ['组合龙(12番)'],
+          targetFanIds: ['zu_he_long'],
           estimatedFan: 12 + flowerCount + (isClosed ? 2 : 0) + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th),
           shanten: evalKnitted.bestShanten,
           recommendedDiscards: evalKnitted.recommendedDiscards,
@@ -1876,6 +1912,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
           title: '全不靠 / 七星不靠',
           tag: '高番路线',
           targetFans: ['全不靠(12番)', '七星不靠(24番)'],
+          targetFanIds: ['quan_bu_kao', 'qi_xing_bu_kao'],
           estimatedFan: 12 + flowerCount,
           shanten: evalBuka.bestShanten,
           recommendedDiscards: evalBuka.recommendedDiscards,
@@ -1902,6 +1939,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         title: '十三幺（88番）',
         tag: '高番路线',
         targetFans: ['十三幺(88番)'],
+        targetFanIds: ['shi_san_yao'],
         estimatedFan: 88 + flowerCount,
         shanten: eval13.bestShanten,
         recommendedDiscards: eval13.recommendedDiscards,

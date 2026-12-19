@@ -11,6 +11,7 @@ import {
   parseTileCodes,
   recommendStrategies,
   DEFAULT_ROOM_CONFIG,
+  FAN_MAP,
   type GameStateView,
 } from '../index.js';
 
@@ -750,5 +751,31 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
       }
     );
     expect(botAct.type).toBe('pass');
+  });
+
+  it('attaches valid canonical targetFanIds from FAN_MAP to every recommended strategy route', () => {
+    const sampleHands = [
+      parseTileCodes('1m 2m 3m 4p 5p 6p 7s 8s 9s 2m 3m 5z 5z 8p'),
+      parseTileCodes('1m 4m 7m 2p 5p 8p 3s 6s 9s 1z 2z 3z 4z 5z'),
+      parseTileCodes('2m 2m 4m 4m 5p 5p 7p 7p 3s 3s 8s 8s 5z 9m'),
+      parseTileCodes('1m 2m 3m 5m 6m 7m 8m 8m 5z 5z 6z 7z 2p 9s'),
+    ];
+    for (const hand of sampleHands) {
+      const routes = recommendStrategies({
+        concealed: hand,
+        melds: [],
+        flowerCount: 1,
+        prevalentWind: 0,
+        seatWind: 0,
+        visibleCounts: buildVisibleCounts(hand, [], []),
+      });
+      expect(routes.length).toBeGreaterThan(0);
+      for (const route of routes) {
+        expect(route.targetFanIds.length).toBeGreaterThan(0);
+        for (const id of route.targetFanIds) {
+          expect(FAN_MAP.has(id)).toBe(true);
+        }
+      }
+    }
   });
 });
