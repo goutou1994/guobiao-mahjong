@@ -2025,16 +2025,28 @@ if ( uTableGroundAO > 0.001 ) {
       });
 
       // 2. Melds & Flowers (rendered in this seat's own style!)
-      const flowerRefs = this.renderMeldsAndFlowers(seatGroup, p.melds, p.flowers, rel === 0, seatStyle);
+      const { flowerRefs, meldsLeftEdge } = this.renderMeldsAndFlowers(
+        seatGroup,
+        p.melds,
+        p.flowers,
+        rel === 0,
+        seatStyle
+      );
       if (captureDeal) {
         for (const fRef of flowerRefs) {
           seatFlowerRefs[seat].push({ obj: fRef.obj, shadow: fRef.shadow, rel });
         }
       }
 
-      // 3. Hand tiles (rendered in this seat's own style!)
+      // 3. Hand tiles (rendered in this seat's own style, auto-shifted left if needed to clear melds)
       if (rel === 0 && p.hand) {
-        const selfRefs = this.renderLocalPlayerHand(seatGroup, p.hand, p.drawnTileId ?? null, seatStyle);
+        const selfRefs = this.renderLocalPlayerHand(
+          seatGroup,
+          p.hand,
+          p.drawnTileId ?? null,
+          seatStyle,
+          meldsLeftEdge
+        );
         if (captureDeal) {
           for (const hRef of selfRefs) {
             seatHandRefs[seat].push({ obj: hRef.obj, rel, isSelf: true });
@@ -2046,7 +2058,8 @@ if ( uTableGroundAO > 0.001 ) {
           p.handCount,
           p.hand,
           state.phase === 'round_end' || state.phase === 'match_end',
-          seatStyle
+          seatStyle,
+          meldsLeftEdge
         );
         if (captureDeal) {
           for (const oRef of oppRefs) {
@@ -2328,10 +2341,15 @@ if ( uTableGroundAO > 0.001 ) {
     flowers: readonly TileInstance[],
     isSelf: boolean,
     seatStyle: { tileTheme: TileThemeId; backColor: string }
-  ): Array<{ obj: THREE.Group; shadow: THREE.Mesh }> {
-    const zBase = isSelf ? 6.38 : 6.62;
-    const mScale = 0.78;
-    let cursorX = 6.95;
+  ): { flowerRefs: Array<{ obj: THREE.Group; shadow: THREE.Mesh }>; meldsLeftEdge: number | null } {
+    // Melds sit cleanly along the player's right rail (outside wall, Z ~ 7.08..7.12),
+    // staying strictly inside this seat's pinwheel corner so adjacent seats can never collide.
+    const zMeld = isSelf ? 7.08 : 7.12;
+    const mScale = 0.72;
+    const tileStep = TILE_W * mScale * 1.02;
+    const meldGap = 0.18;
+    let cursorX = isSelf ? 7.15 : 7.34;
+    let lastPlacedX: number | null = null;
 
     for (const m of melds) {
       const count = m.tiles.length;
@@ -2345,7 +2363,7 @@ if ( uTableGroundAO > 0.001 ) {
         tileObj.scale.setScalar(mScale);
         tileObj.rotation.x = isHiddenAnKong ? Math.PI / 2 : -Math.PI / 2;
         const y = (TILE_D * mScale) / 2 + (isMatch ? 0.1 : 0);
-        tileObj.position.set(cursorX, y, zBase);
+        tileObj.position.set(cursorX, y, zMeld);
 
         seatGroup.add(
           this.createContactShadow(
@@ -2353,7 +2371,7 @@ if ( uTableGroundAO > 0.001 ) {
             TILE_H * mScale * (isMatch ? 1.4 : 1.32),
             cursorX,
             0.004,
-            zBase,
+            zMeld,
             0,
             isMatch ? this.contactShadowLiftedMat : this.contactShadowMat
           )
@@ -2364,39 +2382,53 @@ if ( uTableGroundAO > 0.001 ) {
           this.tagPickable(tileObj, meta, this.tablePickMeshes);
         }
         seatGroup.add(tileObj);
-        cursorX -= TILE_W * mScale * 1.02;
+        lastPlacedX = cursorX;
+        cursorX -= tileStep;
       }
-      cursorX -= 0.24;
+      cursorX -= meldGap;
     }
 
-    let flowerX = -6.95;
-    const fScale = 0.68;
+    const meldsLeftEdge = lastPlacedX !== null ? lastPlacedX - (TILE_W * mScale) / 2 : null;
+
+    // Flowers sit in this seat's dedicated front-right inner quadrant (between discard river and wall),
+    // arranged in up to 2 neat rows of 4. Completely disjoint from melds, hands, walls, rivers,
+    // and every other seat's flowers (even with all 8 flowers + 4 kongs).
+    const fScale = 0.64;
+    const fStepX = TILE_W * fScale * 1.07;
+    const fStepZ = TILE_H * fScale * 1.08;
+    const flowerBaseX = 2.68;
+    const flowerBaseZ = 4.18;
     const flowerRefs: Array<{ obj: THREE.Group; shadow: THREE.Mesh }> = [];
-    for (const f of flowers) {
+    flowers.forEach((f, idx) => {
+      const col = idx % 4;
+      const row = Math.floor(idx / 4);
+      const fx = flowerBaseX + col * fStepX;
+      const fz = flowerBaseZ - row * fStepZ;
       const tileObj = this.createTileObject(f.kind, seatStyle, false, false);
       tileObj.scale.setScalar(fScale);
       tileObj.rotation.x = -Math.PI / 2;
-      tileObj.position.set(flowerX, (TILE_D * fScale) / 2, zBase - 0.12);
+      tileObj.position.set(fx, (TILE_D * fScale) / 2, fz);
       const shadow = this.createContactShadow(
         TILE_W * fScale * 1.38,
         TILE_H * fScale * 1.32,
-        flowerX,
+        fx,
         0.004,
-        zBase - 0.12
+        fz
       );
       seatGroup.add(shadow);
       seatGroup.add(tileObj);
       flowerRefs.push({ obj: tileObj, shadow });
-      flowerX += TILE_W * fScale * 1.05;
-    }
-    return flowerRefs;
+    });
+
+    return { flowerRefs, meldsLeftEdge };
   }
 
   private renderLocalPlayerHand(
     seatGroup: THREE.Group,
     hand: readonly TileInstance[],
     drawnTileId: number | null,
-    seatStyle: { tileTheme: TileThemeId; backColor: string }
+    seatStyle: { tileTheme: TileThemeId; backColor: string },
+    meldsLeftEdge: number | null
   ): Array<{ obj: THREE.Group }> {
     const regular: TileInstance[] = [];
     let drawn: TileInstance | null = null;
@@ -2411,9 +2443,18 @@ if ( uTableGroundAO > 0.001 ) {
 
     const hScale = 1.04;
     const spacing = TILE_W * hScale * 1.03;
+    const halfTileW = (TILE_W * hScale) / 2;
     const gap = drawn ? 0.34 : 0;
     const totalW = (ordered.length - 1) * spacing + gap;
-    const startX = -totalW / 2;
+    let centerOffsetX = 0;
+    if (meldsLeftEdge !== null) {
+      const defaultRightEdge = totalW / 2 + halfTileW;
+      const maxRightEdge = meldsLeftEdge - 0.48;
+      if (defaultRightEdge > maxRightEdge) {
+        centerOffsetX = Math.max(-6.15 + totalW / 2 + halfTileW, maxRightEdge - defaultRightEdge);
+      }
+    }
+    const startX = -totalW / 2 + centerOffsetX;
     const baseY = 0.82;
     const handZ = 6.95;
 
@@ -2451,16 +2492,26 @@ if ( uTableGroundAO > 0.001 ) {
     handCount: number,
     revealedHand: readonly TileInstance[] | undefined,
     reveal: boolean,
-    seatStyle: { tileTheme: TileThemeId; backColor: string }
+    seatStyle: { tileTheme: TileThemeId; backColor: string },
+    meldsLeftEdge: number | null
   ): Array<{ obj: THREE.Group; shadow: THREE.Mesh }> {
     const count = reveal && revealedHand ? revealedHand.length : handCount;
     if (count <= 0) return [];
 
     const oScale = 0.86;
     const spacing = TILE_W * oScale * 1.02;
+    const halfTileW = (TILE_W * oScale) / 2;
     const totalW = (count - 1) * spacing;
-    const startX = -totalW / 2;
-    const zPos = 6.95;
+    let centerOffsetX = 0;
+    if (meldsLeftEdge !== null) {
+      const defaultRightEdge = totalW / 2 + halfTileW;
+      const maxRightEdge = meldsLeftEdge - 0.48;
+      if (defaultRightEdge > maxRightEdge) {
+        centerOffsetX = Math.max(-5.6 + totalW / 2 + halfTileW, maxRightEdge - defaultRightEdge);
+      }
+    }
+    const startX = -totalW / 2 + centerOffsetX;
+    const zPos = 7.12;
     const refs: Array<{ obj: THREE.Group; shadow: THREE.Mesh }> = [];
 
     for (let i = 0; i < count; i++) {
