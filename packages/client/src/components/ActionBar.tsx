@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { tileKindToZh, type ChiOption, type KongOption } from '@mahjong/shared';
 import { useGameStore } from '../store/gameStore';
 import { TileMini } from './TileMini';
@@ -6,10 +6,42 @@ import { TileMini } from './TileMini';
 export const ActionBar: React.FC = () => {
   const gameState = useGameStore((s) => s.gameState);
   const sendAction = useGameStore((s) => s.sendAction);
+  const handScreenPositions = useGameStore((s) => s.handScreenPositions);
   const [showChiPicker, setShowChiPicker] = useState(false);
   const [showKongPicker, setShowKongPicker] = useState(false);
+  const [viewportH, setViewportH] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 900
+  );
 
   const avail = gameState?.availableActions;
+
+  useEffect(() => {
+    const onResize = () => setViewportH(window.innerHeight);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Anchor bottom edge cleanly above the projected 3D hand tiles on every viewport & camera preset
+  // so Chi/Pong/Kong/Hu prompts never cover the player's hand tiles.
+  const bottomPx = useMemo(() => {
+    const fallbackBottom = Math.max(210, Math.round(viewportH * 0.27));
+    if (handScreenPositions.length === 0) return fallbackBottom;
+
+    // Use the resting tile baseline (max Y = lowest on screen = un-hovered tiles)
+    // so hovering or selecting a tile won't cause vertical jitter.
+    let restingTopY = -Infinity;
+    for (const p of handScreenPositions) {
+      if (Number.isFinite(p.y) && p.y > restingTopY) {
+        restingTopY = p.y;
+      }
+    }
+    if (!Number.isFinite(restingTopY)) return fallbackBottom;
+
+    const clearancePx = Math.max(28, Math.min(52, Math.round(viewportH * 0.05)));
+    const desiredBottom = Math.round(viewportH - restingTopY + clearancePx);
+    const maxBottom = Math.max(120, viewportH - 150);
+    return Math.max(120, Math.min(desiredBottom, maxBottom));
+  }, [handScreenPositions, viewportH]);
 
   useEffect(() => {
     setShowChiPicker(false);
@@ -69,10 +101,13 @@ export const ActionBar: React.FC = () => {
       : undefined;
 
   return (
-    <div className="fixed bottom-28 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-3 pointer-events-auto">
+    <div
+      style={{ bottom: `${bottomPx}px` }}
+      className="fixed left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2.5 pointer-events-none max-w-[calc(100vw-1.5rem)]"
+    >
       {/* Multi-chi selector card */}
       {showChiPicker && avail.chiOptions.length > 1 && (
-        <div className="p-3 rounded-2xl ms-panel flex items-center gap-3">
+        <div className="p-3 rounded-2xl ms-panel flex flex-wrap items-center justify-center gap-3 pointer-events-auto">
           <span className="text-xs font-bold text-[#f3d68f]">选择吃法：</span>
           {avail.chiOptions.map((opt: ChiOption, idx: number) => (
             <button
@@ -90,7 +125,7 @@ export const ActionBar: React.FC = () => {
 
       {/* Multi-kong selector card */}
       {showKongPicker && avail.selfKongs.length > 1 && (
-        <div className="p-3 rounded-2xl ms-panel flex items-center gap-3">
+        <div className="p-3 rounded-2xl ms-panel flex flex-wrap items-center justify-center gap-3 pointer-events-auto">
           <span className="text-xs font-bold text-[#f3d68f]">选择开杠：</span>
           {avail.selfKongs.map((opt: KongOption, idx: number) => (
             <button
@@ -113,7 +148,7 @@ export const ActionBar: React.FC = () => {
       )}
 
       {/* 雀魂风蓝金鸣牌印章条 */}
-      <div className="flex items-center gap-3 px-4 py-2.5 rounded-2xl ms-panel">
+      <div className="flex flex-wrap items-center justify-center gap-3 px-4 py-2.5 rounded-2xl ms-panel pointer-events-auto">
         {avail.claimTile && (
           <div className="flex items-center gap-2 pr-3 border-r border-[#d4a955]/30">
             <TileMini kind={avail.claimTile.kind} size="sm" highlight />
