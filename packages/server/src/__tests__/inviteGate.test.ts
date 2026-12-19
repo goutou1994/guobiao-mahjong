@@ -1,8 +1,17 @@
 import express from 'express';
+import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { INVITE_COOKIE_NAME, InviteGate, parseCookies } from '../inviteGate.js';
+import {
+  INVITE_COOKIE_NAME,
+  InviteGate,
+  loadInviteGateState,
+  parseCookies,
+  saveInviteGateState,
+} from '../inviteGate.js';
 
 interface TestServer {
   baseUrl: string;
@@ -460,5 +469,62 @@ describe('InviteGate (invite-link gatekeeper)', () => {
 
     // parseCookies helper sanity check
     expect(parseCookies(`foo=1; ${validCookie}; bar=2`)[INVITE_COOKIE_NAME]).toBeTruthy();
+  });
+
+  it('persists and restores inviteToken & signingKey across restarts so links and session cookies survive crashes', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcr-invite-test-'));
+    const stateFile = path.join(tmpDir, 'invite-state.json');
+    try {
+      let now = 1_700_000_000_000;
+      const gate1 = new InviteGate({
+        enabled: true,
+        ttlMinutes: 60,
+        now: () => now,
+      });
+      const initialToken = gate1.getInviteToken();
+      const cookieBeforeCrash = gate1.createSessionCookieValue();
+      expect(gate1.verifySessionCookieValue(cookieBeforeCrash)).toBe(true);
+
+      saveInviteGateState(stateFile, gate1.exportState());
+
+      // Simulate server crash + automatic restart 5 minutes later loading persisted state
+      now += 5 * 60 * 1000;
+      const loaded = loadInviteGateState(stateFile);
+      expect(loaded).not.toBeNull();
+      const gate2 = new InviteGate({
+        enabled: true,
+        secret: loaded!.inviteToken,
+        signingKey: loaded!.signingKey,
+        persistedCreatedAt: loaded!.createdAt,
+        persistedExpiresAt: loaded!.expiresAt,
+        ttlMinutes: 60,
+        now: () => now,
+      });
+
+      // Exact same invite token, preserved expiration, and existing cookie stays valid!
+      expect(gate2.getInviteToken()).toBe(initialToken);
+      expect(gate2.getExpiresAt()).toBe(gate1.getExpiresAt());
+      expect(gate2.verifySessionCookieValue(cookieBeforeCrash)).toBe(true);
+
+      // Host rotates link -> save -> subsequent crash-restart preserves the NEW rotated token and keeps cookie valid
+      const rotatedToken = gate2.rotateInvite();
+      expect(rotatedToken).not.toBe(initialToken);
+      saveInviteGateState(stateFile, gate2.exportState());
+
+      const loadedAfterRotate = loadInviteGateState(stateFile);
+      const gate3 = new InviteGate({
+        enabled: true,
+        secret: loadedAfterRotate!.inviteToken,
+        signingKey: loadedAfterRotate!.signingKey,
+        persistedCreatedAt: loadedAfterRotate!.createdAt,
+        persistedExpiresAt: loadedAfterRotate!.expiresAt,
+        ttlMinutes: 60,
+        now: () => now,
+      });
+      expect(gate3.getInviteToken()).toBe(rotatedToken);
+      expect(gate3.verifySessionCookieValue(cookieBeforeCrash)).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

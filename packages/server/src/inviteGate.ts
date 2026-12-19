@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type http from 'node:http';
 import type { NextFunction, Request, Response } from 'express';
 import type { Socket } from 'socket.io';
@@ -22,10 +24,23 @@ export interface ActivationEvent {
   maxActivations: number;
 }
 
+export interface InviteGatePersistedState {
+  inviteToken: string;
+  signingKey: string;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
 export interface InviteGateOptions {
   enabled: boolean;
   /** Fixed invite secret; auto-generated when omitted or blank */
   secret?: string;
+  /** Optional persisted HMAC signing key (base64url) so session cookies survive restarts */
+  signingKey?: string;
+  /** Optional persisted creation timestamp */
+  persistedCreatedAt?: number;
+  /** Optional persisted expiration timestamp */
+  persistedExpiresAt?: number | null;
   /** Invite link lifetime in minutes (0 = never expires, default 720) */
   ttlMinutes?: number;
   /** Max new devices that can activate the current invite link (0 = unlimited) */
@@ -54,6 +69,65 @@ function safeEqualString(a: string, b: string): boolean {
 
 function generateRandomToken(bytes = 24): string {
   return crypto.randomBytes(bytes).toString('base64url');
+}
+
+function resolveSigningKey(raw?: string): Buffer {
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    const trimmed = raw.trim();
+    const decoded = Buffer.from(trimmed, 'base64url');
+    if (decoded.length === 32 && decoded.toString('base64url') === trimmed) {
+      return decoded;
+    }
+    return sha256(trimmed);
+  }
+  return crypto.randomBytes(32);
+}
+
+export function loadInviteGateState(filePath: string): InviteGatePersistedState | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<InviteGatePersistedState>;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.inviteToken !== 'string' ||
+      parsed.inviteToken.trim().length === 0 ||
+      typeof parsed.signingKey !== 'string' ||
+      parsed.signingKey.trim().length === 0
+    ) {
+      return null;
+    }
+    return {
+      inviteToken: parsed.inviteToken.trim(),
+      signingKey: parsed.signingKey.trim(),
+      createdAt: typeof parsed.createdAt === 'number' && Number.isFinite(parsed.createdAt) ? parsed.createdAt : Date.now(),
+      expiresAt:
+        parsed.expiresAt === null
+          ? null
+          : typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)
+            ? parsed.expiresAt
+            : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveInviteGateState(filePath: string, state: InviteGatePersistedState): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(state, null, 2)}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  try {
+    fs.chmodSync(tmpPath, 0o600);
+  } catch {
+    // Windows / restricted FS: ignore chmod failure
+  }
+  fs.renameSync(tmpPath, filePath);
 }
 
 export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -159,10 +233,38 @@ export class InviteGate {
 
     const trimmedSecret = typeof options.secret === 'string' ? options.secret.trim() : '';
     this.inviteToken = trimmedSecret.length > 0 ? trimmedSecret : generateRandomToken(24);
-    this.signingKey = crypto.randomBytes(32);
+    this.signingKey = resolveSigningKey(options.signingKey);
 
-    this.createdAt = this.now();
-    this.expiresAt = this.ttlMinutes > 0 ? this.createdAt + this.ttlMinutes * 60 * 1000 : null;
+    const nowTs = this.now();
+    if (this.ttlMinutes === 0) {
+      this.createdAt =
+        typeof options.persistedCreatedAt === 'number' && Number.isFinite(options.persistedCreatedAt)
+          ? options.persistedCreatedAt
+          : nowTs;
+      this.expiresAt = null;
+    } else if (
+      typeof options.persistedExpiresAt === 'number' &&
+      Number.isFinite(options.persistedExpiresAt) &&
+      options.persistedExpiresAt > nowTs
+    ) {
+      this.createdAt =
+        typeof options.persistedCreatedAt === 'number' && Number.isFinite(options.persistedCreatedAt)
+          ? options.persistedCreatedAt
+          : nowTs;
+      this.expiresAt = Math.min(options.persistedExpiresAt, nowTs + this.ttlMinutes * 60 * 1000);
+    } else {
+      this.createdAt = nowTs;
+      this.expiresAt = nowTs + this.ttlMinutes * 60 * 1000;
+    }
+  }
+
+  public exportState(): InviteGatePersistedState {
+    return {
+      inviteToken: this.inviteToken,
+      signingKey: this.signingKey.toString('base64url'),
+      createdAt: this.createdAt,
+      expiresAt: this.expiresAt,
+    };
   }
 
   public getInviteToken(): string {

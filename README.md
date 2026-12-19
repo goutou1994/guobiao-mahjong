@@ -63,7 +63,36 @@ npm run dev:gm
 
 或使用环境变量：`PORT`、`TURN_TIMEOUT`、`CLAIM_TIMEOUT`、`SCORING_MODE`、`ENABLE_FLOWERS=false`。
 
-### 4. 公网服务器部署（无需域名 · 私密邀请链接模式）
+### 4. 公网服务器部署（推荐：后台一键开服 + 自动拉起守护进程）
+
+内置了跨平台后台守护脚本（`scripts/server.sh` / `scripts/server-daemon.mjs`），开箱即用：
+- **后台常驻 + 自动拉起**：脱离终端在后台运行（忽略 `SIGHUP`，断开 SSH 不会退出），若游戏服务异常崩溃会自动退避重启。
+- **异常重启不换密钥**：自动将邀请密钥与会话签名密钥持久化到 `.mahjong-server/invite-state.json`（`0600` 权限，已加入 `.gitignore`）。服务崩溃自动重启或手动 `restart` 时**沿用原邀请链接，已登录好友的 Cookie 凭证也不会失效**；若房主在游戏大厅点击「更换链接」，也会同步更新持久化密钥。
+- **启动自动打印完整邀请链接**：首次未构建时会自动执行 `npm run build`，待端口监听就绪后直接输出邀请密钥、完整链接、PID 与日志路径。
+
+```bash
+# 首次拉取代码后安装依赖并后台启动（示例：监听 18888 端口，最多允许 6 台设备激活）
+npm install
+chmod +x scripts/server.sh
+./scripts/server.sh start --port 18888 --public-url http://<你的服务器公网IP>:18888 --max-invites 6
+
+# 随时重新查看运行状态、重启次数与当前最新邀请链接
+./scripts/server.sh info
+
+# 查看日志（-f 实时跟踪）
+./scripts/server.sh logs -f
+
+# 重启服务（默认沿用上次参数与原密钥；加 --new-secret 强制更换全新密钥）
+./scripts/server.sh restart
+./scripts/server.sh restart --new-secret
+
+# 停止守护进程与游戏服务（保留持久化密钥）
+./scripts/server.sh stop
+```
+
+> Windows 或任意平台也可用 npm 命令操作：`npm run daemon:start -- --port 18888`、`npm run daemon:info`、`npm run daemon:logs`、`npm run daemon:restart`、`npm run daemon:stop`。
+
+#### 私密邀请门禁说明（默认由守护脚本自动开启）
 
 如果要在云服务器公网联机，强烈建议开启内置的 **邀请链接门禁模式（`--invite`）**：
 - 直接访问服务器端口、首页、静态资源、API 或 WebSocket 时，未携带有效通行证的请求一律返回静默空 `404`（不暴露任何 HTML / 麻将指纹）。

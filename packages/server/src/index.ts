@@ -14,7 +14,7 @@ import type {
   TileThemeId,
 } from '@mahjong/shared';
 import { MahjongGameEngine } from './gameEngine.js';
-import { InviteGate } from './inviteGate.js';
+import { InviteGate, loadInviteGateState, saveInviteGateState } from './inviteGate.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +25,8 @@ function parseCliAndEnvConfig(): {
   gmMode: boolean;
   inviteEnabled: boolean;
   inviteSecret?: string;
+  inviteStateFile?: string;
+  runtimeInfoFile?: string;
   inviteTtlMinutes?: number;
   maxInvites?: number;
   publicUrl?: string;
@@ -51,6 +53,10 @@ function parseCliAndEnvConfig(): {
     process.env.GM === 'true';
 
   const inviteSecret = (getArg('--invite-secret') ?? process.env.INVITE_SECRET)?.trim() || undefined;
+  const inviteStateFileRaw = (getArg('--invite-state-file') ?? process.env.INVITE_STATE_FILE)?.trim();
+  const inviteStateFile = inviteStateFileRaw ? path.resolve(inviteStateFileRaw) : undefined;
+  const runtimeInfoFileRaw = (getArg('--runtime-info-file') ?? process.env.RUNTIME_INFO_FILE)?.trim();
+  const runtimeInfoFile = runtimeInfoFileRaw ? path.resolve(runtimeInfoFileRaw) : undefined;
   const inviteEnabled =
     args.includes('--invite') ||
     process.env.INVITE_MODE === 'true' ||
@@ -93,6 +99,8 @@ function parseCliAndEnvConfig(): {
     gmMode,
     inviteEnabled,
     inviteSecret,
+    inviteStateFile,
+    runtimeInfoFile,
     inviteTtlMinutes,
     maxInvites,
     publicUrl,
@@ -122,6 +130,8 @@ const {
   gmMode,
   inviteEnabled,
   inviteSecret,
+  inviteStateFile,
+  runtimeInfoFile,
   inviteTtlMinutes,
   maxInvites,
   publicUrl,
@@ -132,12 +142,78 @@ engine.gmMode = gmMode;
 const addresses = getLocalAddresses(port, host);
 engine.serverAddresses = addresses;
 
+const persistedInviteState =
+  inviteEnabled && inviteStateFile ? loadInviteGateState(inviteStateFile) : null;
+const reusingPersistedToken =
+  Boolean(persistedInviteState) &&
+  (!inviteSecret || inviteSecret === persistedInviteState?.inviteToken);
+
 const inviteGate = new InviteGate({
   enabled: inviteEnabled,
-  secret: inviteSecret,
+  secret: inviteSecret ?? persistedInviteState?.inviteToken,
+  signingKey: persistedInviteState?.signingKey,
+  persistedCreatedAt: reusingPersistedToken ? persistedInviteState?.createdAt : undefined,
+  persistedExpiresAt: reusingPersistedToken ? persistedInviteState?.expiresAt : undefined,
   ttlMinutes: inviteTtlMinutes,
   maxActivations: maxInvites,
 });
+
+function persistInviteState(): void {
+  if (!inviteGate.enabled || !inviteStateFile) return;
+  try {
+    saveInviteGateState(inviteStateFile, inviteGate.exportState());
+  } catch (err) {
+    console.error('[mahjong] 保存邀请密钥状态失败:', err);
+  }
+}
+
+const serverStartedAt = Date.now();
+function writeRuntimeInfo(): void {
+  if (!runtimeInfoFile) return;
+  try {
+    const dir = path.dirname(runtimeInfoFile);
+    fs.mkdirSync(dir, { recursive: true });
+    const invitePath = inviteGate.enabled ? inviteGate.getInvitePath() : null;
+    const inviteUrls = inviteGate.enabled
+      ? publicUrl
+        ? [`${publicUrl}${invitePath}`]
+        : addresses.map((url) => `${url}${invitePath}`)
+      : [];
+    const payload = {
+      pid: process.pid,
+      startedAt: serverStartedAt,
+      updatedAt: Date.now(),
+      host,
+      port,
+      addresses,
+      publicUrl: publicUrl ?? null,
+      inviteEnabled: inviteGate.enabled,
+      inviteToken: inviteGate.enabled ? inviteGate.getInviteToken() : null,
+      invitePath,
+      inviteUrls,
+      ttlMinutes: inviteGate.ttlMinutes,
+      expiresAt: inviteGate.getExpiresAt(),
+      maxActivations: inviteGate.maxActivations,
+      gmMode,
+      config: engine.config,
+    };
+    const tmpPath = `${runtimeInfoFile}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    try {
+      fs.chmodSync(tmpPath, 0o600);
+    } catch {
+      // ignore on platforms without POSIX chmod
+    }
+    fs.renameSync(tmpPath, runtimeInfoFile);
+  } catch (err) {
+    console.error('[mahjong] 写入运行时状态文件失败:', err);
+  }
+}
+
+persistInviteState();
 
 const app = express();
 app.disable('x-powered-by');
@@ -615,6 +691,8 @@ io.on('connection', (socket) => {
       return;
     }
     inviteGate.rotateInvite();
+    persistInviteState();
+    writeRuntimeInfo();
     console.log(`[mahjong] 房主已更换新邀请路径: ${inviteGate.getInvitePath()}`);
     broadcastState();
   });
@@ -669,6 +747,7 @@ io.on('connection', (socket) => {
 httpServer.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') {
     console.error(`[mahjong] 端口 ${port} 已被占用，请使用 --port <端口> 或 PORT=<端口> 指定其他端口。`);
+    process.exit(98);
   } else {
     console.error('[mahjong] HTTP 服务启动失败:', err);
   }
@@ -690,6 +769,8 @@ process.on('SIGINT', () => shutdownGracefully('SIGINT'));
 process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
 
 httpServer.listen(port, host, () => {
+  persistInviteState();
+  writeRuntimeInfo();
   console.log('\n======================================================');
   console.log('  中国国标麻将（WebGL 3D 多人联机版）服务已启动！');
   console.log('======================================================');
@@ -698,7 +779,9 @@ httpServer.listen(port, host, () => {
     const inviteToken = inviteGate.getInviteToken();
     const invitePath = inviteGate.getInvitePath();
     console.log('  安全门禁: [已开启邀请链接模式] 未携带有效通行证的直接访问将返回 404');
-    console.log(`  邀请密钥: ${inviteToken}`);
+    console.log(
+      `  邀请密钥: ${inviteToken}${reusingPersistedToken ? '（沿用持久化密钥，重启不变）' : ''}`
+    );
     if (publicUrl) {
       console.log(`  邀请链接: ${publicUrl}${invitePath}`);
     } else {
