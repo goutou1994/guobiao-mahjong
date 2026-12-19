@@ -26,7 +26,11 @@ import {
   getDiceFaceTexture,
   getFeltPBRMaps,
   getFeltTexture,
+  getInkScreenTexture,
   getIvoryMicroNormalMap,
+  getLanternPaperTexture,
+  getParlorFloorNormalMap,
+  getParlorFloorTexture,
   getWoodTextures,
 } from './tableTextures';
 import type { AOQuality, CameraPreset, HandTileScreenPos, TableTheme } from '../store/gameStore';
@@ -58,20 +62,20 @@ const THEMES: Record<TableTheme, ThemeColors> = {
   emerald: {
     back: 0x0e7858,
     backClearcoat: 0.36,
-    bg: 0x071310,
-    fog: 0x071310,
+    bg: 0x1a2621,
+    fog: 0x1a2621,
   },
   jade: {
     back: 0x146c87,
     backClearcoat: 0.36,
-    bg: 0x071219,
-    fog: 0x071219,
+    bg: 0x17242c,
+    fog: 0x17242c,
   },
   indigo: {
     back: 0x253d7d,
     backClearcoat: 0.36,
-    bg: 0x070b17,
-    fog: 0x070b17,
+    bg: 0x161d30,
+    fog: 0x161d30,
   },
 };
 
@@ -304,6 +308,12 @@ export class MahjongTable3D {
   private feltMat: THREE.MeshStandardMaterial;
   private woodMat: THREE.MeshPhysicalMaterial;
   private brassMat: THREE.MeshStandardMaterial;
+  private parlorFloorMat!: THREE.MeshStandardMaterial;
+  private parlorScreenMat!: THREE.MeshStandardMaterial;
+  private cushionMat!: THREE.MeshStandardMaterial;
+  private lanternLights: THREE.PointLight[] = [];
+  private lanternPaperMat: THREE.MeshStandardMaterial | null = null;
+  private parlorDisposables: Array<{ dispose: () => void }> = [];
   private ivoryMatCache = new Map<TileThemeId, THREE.MeshPhysicalMaterial>();
   private backCapMatCache = new Map<string, THREE.MeshPhysicalMaterial>();
   private faceMatCache = new Map<string, THREE.MeshPhysicalMaterial>();
@@ -379,7 +389,7 @@ export class MahjongTable3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(theme.bg);
-    this.scene.fog = new THREE.FogExp2(theme.fog, 0.015);
+    this.scene.fog = new THREE.FogExp2(theme.fog, 0.0115);
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
@@ -698,12 +708,12 @@ if ( uTableGroundAO > 0.001 ) {
   }
 
   private setupLights(): void {
-    // Balanced warm parlor ambient (prevents blown-out highlights)
-    const hemi = new THREE.HemisphereLight(0xfbeed8, 0x0c1e18, 0.42);
+    // Balanced warm tea-parlor ambient (illuminates surrounding wood floor & props softly without washing out tiles)
+    const hemi = new THREE.HemisphereLight(0xfef1db, 0x2c2219, 0.62);
     this.scene.add(hemi);
 
     // Overhead warm chandelier spotlight casting soft shadows onto the matte felt
-    const spot = new THREE.SpotLight(0xffe9c8, 48, 45, Math.PI / 3.1, 0.58, 1.35);
+    const spot = new THREE.SpotLight(0xffe9c8, 48, 48, Math.PI / 2.85, 0.64, 1.32);
     spot.position.set(1.5, 17.5, 4.5);
     spot.castShadow = true;
     spot.shadow.mapSize.width = 2048;
@@ -716,13 +726,13 @@ if ( uTableGroundAO > 0.001 ) {
     this.scene.add(spot);
     this.scene.add(spot.target);
 
-    // Gentle front key light to bring out carved tile normal maps
-    const frontRim = new THREE.DirectionalLight(0xfff3de, 0.42);
+    // Gentle front key light to bring out carved tile normal maps without over-brightening local hand faces
+    const frontRim = new THREE.DirectionalLight(0xfff3de, 0.24);
     frontRim.position.set(-5, 9, 13);
     this.scene.add(frontRim);
 
     // Subtle cool back-fill for depth separation
-    const backFill = new THREE.DirectionalLight(0x8ec5f5, 0.22);
+    const backFill = new THREE.DirectionalLight(0xa8d0f5, 0.28);
     backFill.position.set(7, 8, -10);
     this.scene.add(backFill);
   }
@@ -736,21 +746,14 @@ if ( uTableGroundAO > 0.001 ) {
     feltMesh.receiveShadow = true;
     this.scene.add(feltMesh);
 
-    // Subtle wooden sub-deck beneath felt + dark parlor surround floor
+    // Subtle wooden sub-deck beneath felt + serene Chinese tea-parlor room environment
     const baseBox = new THREE.Mesh(new THREE.BoxGeometry(18.2, 0.7, 18.2), this.woodMat);
     baseBox.position.y = -0.36;
     baseBox.castShadow = true;
     baseBox.receiveShadow = true;
     this.scene.add(baseBox);
 
-    const floorMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(80, 80),
-      new THREE.MeshStandardMaterial({ color: 0x0b1014, roughness: 0.85, metalness: 0.08 })
-    );
-    floorMesh.rotation.x = -Math.PI / 2;
-    floorMesh.position.y = -0.74;
-    floorMesh.receiveShadow = true;
-    this.scene.add(floorMesh);
+    this.buildParlorEnvironment();
 
     // 2. Sculpted rosewood outer rails + sloped inner bevel lip
     const outerSpan = 18.2;
@@ -896,6 +899,356 @@ if ( uTableGroundAO > 0.001 ) {
     }
   }
 
+  /**
+   * Builds a serene, low-contrast Chinese tea-parlor room around the mahjong table:
+   * - Warm walnut wood plank floor + woven silk-linen parlor rug directly under the table
+   * - Low rosewood tea side-table (left) with celadon teapot & cups
+   * - Low rosewood flower stand (right) with stoneware planter & slender bamboo
+   * - Two symmetrical warm rice-paper floor lanterns casting cozy pools onto both sides
+   * - Subtle seated cushions & a distant 3-panel misty ink-wash mountain folding screen
+   */
+  private buildParlorEnvironment(): void {
+    const track = <T extends { dispose: () => void }>(res: T): T => {
+      this.parlorDisposables.push(res);
+      return res;
+    };
+
+    const floorY = -0.74;
+    const parlorGroup = new THREE.Group();
+    this.scene.add(parlorGroup);
+
+    // 1. Warm hardwood & woven tea-parlor rug floor (56 x 56)
+    this.parlorFloorMat = track(
+      new THREE.MeshStandardMaterial({
+        map: getParlorFloorTexture(this.tableTheme),
+        normalMap: getParlorFloorNormalMap(),
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: 0.82,
+        metalness: 0.04,
+      })
+    );
+    const floorGeo = track(new THREE.PlaneGeometry(56, 56));
+    const floorMesh = new THREE.Mesh(floorGeo, this.parlorFloorMat);
+    floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.position.y = floorY;
+    floorMesh.receiveShadow = true;
+    parlorGroup.add(floorMesh);
+
+    // Subtle dark wood room baseboards along far back wall
+    const darkWoodMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b2417,
+        roughness: 0.72,
+        metalness: 0.05,
+      })
+    );
+    const porcelainMat = track(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x9fc2b5, // soft Longquan celadon glaze
+        roughness: 0.2,
+        metalness: 0.02,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.16,
+      })
+    );
+    const stonewareMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x3e3b38,
+        roughness: 0.88,
+        metalness: 0.05,
+      })
+    );
+    const bambooStalkMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x4c7c48,
+        roughness: 0.56,
+        metalness: 0.02,
+      })
+    );
+    const bambooLeafMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x3d6d3b,
+        roughness: 0.68,
+        metalness: 0.0,
+      })
+    );
+    const trayMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x2a1b12,
+        roughness: 0.66,
+        metalness: 0.05,
+      })
+    );
+    const cushionColors: Record<TableTheme, number> = {
+      emerald: 0x3b5346,
+      jade: 0x324d59,
+      indigo: 0x343d5e,
+    };
+    this.cushionMat = track(
+      new THREE.MeshStandardMaterial({
+        color: cushionColors[this.tableTheme],
+        roughness: 0.92,
+        metalness: 0.0,
+      })
+    );
+
+    // 2. Three quiet woven floor cushions tucked beside Left, Right, and Top table rails
+    const cushionGeo = track(new THREE.BoxGeometry(2.6, 0.18, 2.2));
+    const cushionCoords: Array<[number, number, number]> = [
+      [-10.85, 0.2, Math.PI / 2],
+      [10.85, 0.2, Math.PI / 2],
+      [0, -10.85, 0],
+    ];
+    for (const [cx, cz, rotY] of cushionCoords) {
+      const cushion = new THREE.Mesh(cushionGeo, this.cushionMat);
+      cushion.position.set(cx, floorY + 0.09, cz);
+      cushion.rotation.y = rotY;
+      cushion.receiveShadow = true;
+      parlorGroup.add(cushion);
+      parlorGroup.add(
+        this.createContactShadow(3.1, 2.7, cx, floorY + 0.004, cz, rotY, this.contactShadowMat)
+      );
+    }
+
+    // Helper: low rosewood side table / stand
+    const addSideStand = (x: number, z: number, w: number, h: number, d: number): THREE.Group => {
+      const g = new THREE.Group();
+      g.position.set(x, floorY, z);
+      const top = new THREE.Mesh(track(new THREE.BoxGeometry(w, 0.1, d)), this.woodMat);
+      top.position.y = h - 0.05;
+      top.castShadow = true;
+      top.receiveShadow = true;
+      g.add(top);
+
+      // Lower shelf
+      const shelf = new THREE.Mesh(track(new THREE.BoxGeometry(w - 0.24, 0.06, d - 0.24)), darkWoodMat);
+      shelf.position.y = h * 0.28;
+      shelf.receiveShadow = true;
+      g.add(shelf);
+
+      // 4 legs
+      const legGeo = track(new THREE.BoxGeometry(0.14, h - 0.06, 0.14));
+      const lx = w / 2 - 0.14;
+      const lz = d / 2 - 0.14;
+      for (const [sx, sz] of [
+        [-lx, -lz],
+        [lx, -lz],
+        [-lx, lz],
+        [lx, lz],
+      ]) {
+        const leg = new THREE.Mesh(legGeo, darkWoodMat);
+        leg.position.set(sx, (h - 0.06) / 2, sz);
+        g.add(leg);
+      }
+
+      parlorGroup.add(
+        this.createContactShadow(w + 0.7, d + 0.7, x, floorY + 0.004, z, 0, this.contactShadowMat)
+      );
+      parlorGroup.add(g);
+      return g;
+    };
+
+    // 3. Left Parlor Vignette: Low rosewood tea table + bamboo tray + celadon teapot & 2 teacups
+    const leftStandH = 0.86;
+    const leftStand = addSideStand(-12.6, 2.9, 2.35, leftStandH, 3.35);
+    const tray = new THREE.Mesh(track(new THREE.BoxGeometry(1.55, 0.06, 2.35)), trayMat);
+    tray.position.set(0, leftStandH + 0.03, 0);
+    tray.receiveShadow = true;
+    leftStand.add(tray);
+
+    // Celadon teapot
+    const potGroup = new THREE.Group();
+    potGroup.position.set(0.05, leftStandH + 0.06, -0.35);
+    const potBody = new THREE.Mesh(track(new THREE.SphereGeometry(0.38, 20, 14)), porcelainMat);
+    potBody.scale.set(1, 0.76, 1);
+    potBody.position.y = 0.27;
+    potGroup.add(potBody);
+    const potLid = new THREE.Mesh(track(new THREE.SphereGeometry(0.17, 14, 10)), porcelainMat);
+    potLid.scale.set(1, 0.45, 1);
+    potLid.position.y = 0.56;
+    potGroup.add(potLid);
+    const potKnob = new THREE.Mesh(track(new THREE.SphereGeometry(0.055, 10, 8)), porcelainMat);
+    potKnob.position.y = 0.64;
+    potGroup.add(potKnob);
+    const potSpout = new THREE.Mesh(track(new THREE.CylinderGeometry(0.045, 0.075, 0.34, 10)), porcelainMat);
+    potSpout.position.set(0.36, 0.34, 0.04);
+    potSpout.rotation.z = -0.78;
+    potGroup.add(potSpout);
+    const potHandle = new THREE.Mesh(track(new THREE.TorusGeometry(0.18, 0.038, 8, 16, Math.PI * 1.15)), porcelainMat);
+    potHandle.position.set(-0.34, 0.31, 0);
+    potHandle.rotation.z = Math.PI * 0.48;
+    potGroup.add(potHandle);
+    leftStand.add(potGroup);
+
+    // Two delicate porcelain teacups
+    const cupGeo = track(new THREE.CylinderGeometry(0.14, 0.1, 0.17, 14));
+    for (const [cx, cz] of [
+      [-0.25, 0.55],
+      [0.28, 0.72],
+    ]) {
+      const cup = new THREE.Mesh(cupGeo, porcelainMat);
+      cup.position.set(cx, leftStandH + 0.145, cz);
+      leftStand.add(cup);
+    }
+
+    // 4. Right Parlor Vignette: Low rosewood flower stand + stoneware planter with graceful bamboo
+    const rightStandH = 0.84;
+    const rightStand = addSideStand(12.6, 2.7, 2.25, rightStandH, 2.45);
+    const potMesh = new THREE.Mesh(track(new THREE.CylinderGeometry(0.56, 0.42, 0.64, 18)), stonewareMat);
+    potMesh.position.set(0, rightStandH + 0.32, 0);
+    potMesh.receiveShadow = true;
+    rightStand.add(potMesh);
+    const potRim = new THREE.Mesh(track(new THREE.TorusGeometry(0.56, 0.05, 8, 20)), stonewareMat);
+    potRim.rotation.x = Math.PI / 2;
+    potRim.position.set(0, rightStandH + 0.63, 0);
+    rightStand.add(potRim);
+    const soilDisk = new THREE.Mesh(track(new THREE.CircleGeometry(0.52, 16)), trayMat);
+    soilDisk.rotation.x = -Math.PI / 2;
+    soilDisk.position.set(0, rightStandH + 0.6, 0);
+    rightStand.add(soilDisk);
+
+    // 5 graceful bamboo stalks with subtle leaf sprays
+    const leafGeo = track(new THREE.SphereGeometry(0.16, 8, 6));
+    const stalkSpecs: Array<{ x: number; z: number; h: number; rx: number; rz: number }> = [
+      { x: 0, z: 0, h: 2.35, rx: 0.04, rz: -0.05 },
+      { x: -0.18, z: 0.12, h: 1.95, rx: 0.11, rz: 0.09 },
+      { x: 0.19, z: -0.1, h: 2.1, rx: -0.09, rz: -0.11 },
+      { x: -0.12, z: -0.16, h: 1.65, rx: -0.1, rz: 0.08 },
+      { x: 0.14, z: 0.16, h: 1.55, rx: 0.08, rz: -0.08 },
+    ];
+    for (const st of stalkSpecs) {
+      const stalkGroup = new THREE.Group();
+      stalkGroup.position.set(st.x, rightStandH + 0.56, st.z);
+      stalkGroup.rotation.set(st.rx, 0, st.rz);
+      const culm = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.036, 0.048, st.h, 8)),
+        bambooStalkMat
+      );
+      culm.position.y = st.h / 2;
+      stalkGroup.add(culm);
+
+      // 3 small leaf clusters near top of each stalk
+      for (let li = 0; li < 3; li++) {
+        const ly = st.h * (0.62 + li * 0.17);
+        const yaw = li * 2.15 + st.x * 5;
+        const leaf = new THREE.Mesh(leafGeo, bambooLeafMat);
+        leaf.scale.set(1.5, 0.18, 0.42);
+        leaf.position.set(Math.cos(yaw) * 0.22, ly, Math.sin(yaw) * 0.22);
+        leaf.rotation.set(0.22, -yaw, -0.24);
+        stalkGroup.add(leaf);
+      }
+      rightStand.add(stalkGroup);
+    }
+
+    // 5. Symmetrical Warm Rice-Paper Floor Lanterns (left & right mid-back)
+    this.lanternPaperMat = track(
+      new THREE.MeshStandardMaterial({
+        map: getLanternPaperTexture(),
+        emissiveMap: getLanternPaperTexture(),
+        emissive: new THREE.Color(0xffcf80),
+        emissiveIntensity: 0.78,
+        roughness: 0.9,
+        metalness: 0.0,
+      })
+    );
+    const lanternShadeGeo = track(new THREE.BoxGeometry(0.84, 1.85, 0.84));
+    const lanternCapGeo = track(new THREE.BoxGeometry(1.04, 0.12, 1.04));
+    const lanternPostGeo = track(new THREE.BoxGeometry(0.08, 2.08, 0.08));
+
+    for (const lx of [-12.5, 12.5]) {
+      const lz = -3.6;
+      const lg = new THREE.Group();
+      lg.position.set(lx, floorY, lz);
+
+      const baseCap = new THREE.Mesh(lanternCapGeo, darkWoodMat);
+      baseCap.position.y = 0.06;
+      lg.add(baseCap);
+      const topCap = new THREE.Mesh(lanternCapGeo, darkWoodMat);
+      topCap.position.y = 2.06;
+      lg.add(topCap);
+
+      const shade = new THREE.Mesh(lanternShadeGeo, this.lanternPaperMat);
+      shade.position.y = 1.06;
+      shade.userData.excludeFromAO = true;
+      lg.add(shade);
+
+      for (const [px, pz] of [
+        [-0.44, -0.44],
+        [0.44, -0.44],
+        [-0.44, 0.44],
+        [0.44, 0.44],
+      ]) {
+        const post = new THREE.Mesh(lanternPostGeo, darkWoodMat);
+        post.position.set(px, 1.06, pz);
+        lg.add(post);
+      }
+
+      parlorGroup.add(
+        this.createContactShadow(1.65, 1.65, lx, floorY + 0.004, lz, 0, this.contactShadowMat)
+      );
+      parlorGroup.add(lg);
+
+      // Gentle localized warm amber glow on side parlor floor (distance=14 keeps ivory tiles neutral!)
+      const glow = new THREE.PointLight(0xffcb82, 5.2, 14.5, 1.75);
+      glow.position.set(lx, floorY + 1.25, lz);
+      this.scene.add(glow);
+      this.lanternLights.push(glow);
+    }
+
+    // 6. Distant 3-Panel Misty Ink-Wash Mountain Folding Screen (宣纸水墨远山屏风)
+    const screenTex = getInkScreenTexture(this.tableTheme);
+    this.parlorScreenMat = track(
+      new THREE.MeshStandardMaterial({
+        map: screenTex,
+        emissiveMap: screenTex,
+        emissive: new THREE.Color(0xffe6bf),
+        emissiveIntensity: 0.28,
+        roughness: 0.92,
+        metalness: 0.0,
+      })
+    );
+
+    const buildScreenPanel = (pw: number, ph: number): THREE.Group => {
+      const pg = new THREE.Group();
+      const paper = new THREE.Mesh(track(new THREE.PlaneGeometry(pw - 0.34, ph - 0.34)), this.parlorScreenMat);
+      paper.position.z = 0.02;
+      paper.userData.excludeFromAO = true;
+      pg.add(paper);
+
+      // Wooden screen frame borders
+      const topBar = new THREE.Mesh(track(new THREE.BoxGeometry(pw, 0.22, 0.16)), darkWoodMat);
+      topBar.position.y = ph / 2 - 0.11;
+      pg.add(topBar);
+      const botBar = new THREE.Mesh(track(new THREE.BoxGeometry(pw, 0.32, 0.18)), darkWoodMat);
+      botBar.position.y = -ph / 2 + 0.16;
+      pg.add(botBar);
+      const sideBarGeo = track(new THREE.BoxGeometry(0.2, ph, 0.16));
+      const leftBar = new THREE.Mesh(sideBarGeo, darkWoodMat);
+      leftBar.position.x = -pw / 2 + 0.1;
+      pg.add(leftBar);
+      const rightBar = new THREE.Mesh(sideBarGeo, darkWoodMat);
+      rightBar.position.x = pw / 2 - 0.1;
+      pg.add(rightBar);
+      return pg;
+    };
+
+    const screenH = 8.4;
+    const screenCenterY = floorY + screenH / 2;
+    const centerPanel = buildScreenPanel(17.6, screenH);
+    centerPanel.position.set(0, screenCenterY, -15.6);
+    parlorGroup.add(centerPanel);
+
+    const leftWing = buildScreenPanel(10.6, screenH);
+    leftWing.position.set(-13.6, screenCenterY, -13.7);
+    leftWing.rotation.y = 0.36;
+    parlorGroup.add(leftWing);
+
+    const rightWing = buildScreenPanel(10.6, screenH);
+    rightWing.position.set(13.6, screenCenterY, -13.7);
+    rightWing.rotation.y = -0.36;
+    parlorGroup.add(rightWing);
+  }
+
   private buildLatestPointer(): THREE.Group {
     const group = new THREE.Group();
     group.userData.excludeFromAO = true;
@@ -982,25 +1335,27 @@ if ( uTableGroundAO > 0.001 ) {
     kind: TileKind,
     tileTheme: TileThemeId,
     highlighted: boolean,
-    selected: boolean
+    selected: boolean,
+    isLocalHand = false
   ): THREE.MeshPhysicalMaterial {
-    const key = `${tileTheme}_${kind}_${highlighted ? 1 : 0}_${selected ? 1 : 0}`;
+    const key = `${tileTheme}_${kind}_${highlighted ? 1 : 0}_${selected ? 1 : 0}_${isLocalHand ? 1 : 0}`;
     let mat = this.faceMatCache.get(key);
     if (!mat) {
       mat = new THREE.MeshPhysicalMaterial({
+        color: isLocalHand ? new THREE.Color(0xeae5dc) : new THREE.Color(0xffffff),
         map: getTileFaceTexture(kind, tileTheme),
         normalMap: getTileNormalTexture(kind, tileTheme),
         normalScale: new THREE.Vector2(0.95, 0.95),
-        roughness: 0.44,
+        roughness: isLocalHand ? 0.5 : 0.44,
         metalness: 0.01,
-        clearcoat: 0.2,
-        clearcoatRoughness: 0.36,
+        clearcoat: isLocalHand ? 0.12 : 0.2,
+        clearcoatRoughness: 0.4,
         emissive: selected
           ? new THREE.Color(0x4a2c00)
           : highlighted
             ? new THREE.Color(0x0369a1)
             : new THREE.Color(0x000000),
-        emissiveIntensity: selected ? 0.32 : highlighted ? 0.38 : 0,
+        emissiveIntensity: selected ? 0.28 : highlighted ? 0.34 : 0,
       });
       this.faceMatCache.set(key, mat);
     }
@@ -1049,7 +1404,8 @@ if ( uTableGroundAO > 0.001 ) {
     style: { tileTheme: TileThemeId; backColor: string },
     highlighted = false,
     selected = false,
-    faceDownOnly = false
+    faceDownOnly = false,
+    isLocalHand = false
   ): THREE.Group {
     const group = new THREE.Group();
 
@@ -1085,7 +1441,7 @@ if ( uTableGroundAO > 0.001 ) {
     if (!faceDownOnly && kind >= 0) {
       const faceMesh = new THREE.Mesh(
         this.facePlateGeo,
-        this.getFaceMaterial(kind, style.tileTheme, highlighted, selected)
+        this.getFaceMaterial(kind, style.tileTheme, highlighted, selected, isLocalHand)
       );
       faceMesh.position.z = TILE_D / 2 + 0.004;
       faceMesh.receiveShadow = true;
@@ -1120,6 +1476,24 @@ if ( uTableGroundAO > 0.001 ) {
     }
     this.feltMat.map = getFeltTexture(themeName);
     this.feltMat.needsUpdate = true;
+    if (this.parlorFloorMat) {
+      this.parlorFloorMat.map = getParlorFloorTexture(themeName);
+      this.parlorFloorMat.needsUpdate = true;
+    }
+    if (this.parlorScreenMat) {
+      const nextScreen = getInkScreenTexture(themeName);
+      this.parlorScreenMat.map = nextScreen;
+      this.parlorScreenMat.emissiveMap = nextScreen;
+      this.parlorScreenMat.needsUpdate = true;
+    }
+    if (this.cushionMat) {
+      const cushionColors: Record<TableTheme, number> = {
+        emerald: 0x3b5346,
+        jade: 0x324d59,
+        indigo: 0x343d5e,
+      };
+      this.cushionMat.color.setHex(cushionColors[themeName]);
+    }
     this.wallBuildKey = '';
     if (this.currentState) {
       this.rebuildWall();
@@ -2052,7 +2426,7 @@ if ( uTableGroundAO > 0.001 ) {
       const isKindMatch =
         !isSelected && this.highlightedKind !== null && tile.kind === this.highlightedKind;
 
-      const tileObj = this.createTileObject(tile.kind, seatStyle, isKindMatch, isSelected);
+      const tileObj = this.createTileObject(tile.kind, seatStyle, isKindMatch, isSelected, false, true);
       tileObj.scale.setScalar(hScale);
       tileObj.rotation.x = -0.62;
       const targetY = baseY + (isSelected ? 0.45 : isHovered ? 0.2 : 0);
@@ -2331,6 +2705,15 @@ if ( uTableGroundAO > 0.001 ) {
       this.applyDiscardDropFrame(now);
     }
 
+    // Ultra-gentle warm candle/lantern breath on side parlor lamps (serene, never distracting)
+    if (this.lanternLights.length > 0 && this.lanternPaperMat) {
+      const shimmer = 1 + Math.sin(now * 0.0018) * 0.035 + Math.sin(now * 0.0031) * 0.015;
+      this.lanternPaperMat.emissiveIntensity = 0.78 * shimmer;
+      for (let i = 0; i < this.lanternLights.length; i++) {
+        this.lanternLights[i].intensity = 5.2 * shimmer;
+      }
+    }
+
     if (this.aoQuality === 'off') {
       this.renderer.render(this.scene, this.camera);
     } else {
@@ -2386,6 +2769,8 @@ if ( uTableGroundAO > 0.001 ) {
     this.contactShadowLiftedMat.dispose();
     this.wallSeamShadowMat.dispose();
     for (const m of this.diceShadowMats) m.dispose();
+    for (const r of this.parlorDisposables) r.dispose();
+    this.parlorDisposables = [];
     this.gtaoPass.dispose();
     this.outputPass.dispose();
     this.composer.dispose();

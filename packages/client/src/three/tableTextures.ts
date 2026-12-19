@@ -39,6 +39,10 @@ let metalNormalCache: THREE.CanvasTexture | null = null;
 let ivoryMicroNormalCache: THREE.CanvasTexture | null = null;
 let contactShadowCache: THREE.CanvasTexture | null = null;
 const diceFaceCache = new Map<number, THREE.CanvasTexture>();
+const parlorFloorCache = new Map<TableTheme, THREE.CanvasTexture>();
+let parlorFloorNormalCache: THREE.CanvasTexture | null = null;
+const inkScreenCache = new Map<TableTheme, THREE.CanvasTexture>();
+let lanternPaperCache: THREE.CanvasTexture | null = null;
 
 /**
  * Converts a grayscale heightmap canvas (white = high, black = recessed)
@@ -679,5 +683,425 @@ export function getDiceFaceTexture(pips: number): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   diceFaceCache.set(pips, tex);
+  return tex;
+}
+
+interface ParlorPalette {
+  woodBase: string;
+  woodDark: string;
+  woodLight: string;
+  rugCenter: string;
+  rugMid: string;
+  rugEdge: string;
+  rugTrim: string;
+  screenSkyTop: string;
+  screenSkyBot: string;
+  mountainFar: string;
+  mountainMid: string;
+  mountainNear: string;
+  sunGlow: string;
+}
+
+const PARLOR_PALETTES: Record<TableTheme, ParlorPalette> = {
+  emerald: {
+    woodBase: '#4c3525',
+    woodDark: '#362418',
+    woodLight: '#634632',
+    rugCenter: '#33463b',
+    rugMid: '#26372e',
+    rugEdge: '#1c2a23',
+    rugTrim: 'rgba(216, 184, 118, 0.34)',
+    screenSkyTop: '#d7cdb8',
+    screenSkyBot: '#e8dec8',
+    mountainFar: 'rgba(92, 114, 102, 0.34)',
+    mountainMid: 'rgba(62, 84, 74, 0.48)',
+    mountainNear: 'rgba(42, 60, 52, 0.62)',
+    sunGlow: 'rgba(244, 212, 146, 0.42)',
+  },
+  jade: {
+    woodBase: '#44352c',
+    woodDark: '#2f241d',
+    woodLight: '#5a473b',
+    rugCenter: '#2c434d',
+    rugMid: '#21343d',
+    rugEdge: '#18272e',
+    rugTrim: 'rgba(186, 218, 232, 0.32)',
+    screenSkyTop: '#cdd9dd',
+    screenSkyBot: '#e2e9ea',
+    mountainFar: 'rgba(84, 114, 126, 0.32)',
+    mountainMid: 'rgba(56, 86, 98, 0.46)',
+    mountainNear: 'rgba(38, 62, 74, 0.6)',
+    sunGlow: 'rgba(220, 236, 240, 0.45)',
+  },
+  indigo: {
+    woodBase: '#3c2e29',
+    woodDark: '#291f1c',
+    woodLight: '#524038',
+    rugCenter: '#2c344f',
+    rugMid: '#212840',
+    rugEdge: '#171d31',
+    rugTrim: 'rgba(214, 190, 134, 0.32)',
+    screenSkyTop: '#c9cfe0',
+    screenSkyBot: '#e2dfd5',
+    mountainFar: 'rgba(86, 98, 130, 0.32)',
+    mountainMid: 'rgba(58, 68, 98, 0.48)',
+    mountainNear: 'rgba(40, 48, 74, 0.62)',
+    sunGlow: 'rgba(242, 214, 152, 0.44)',
+  },
+};
+
+/**
+ * Warm Chinese tea-parlor hardwood plank floor with a centered woven silk-linen parlor rug
+ * (keeps both sides of the widescreen viewport warm, refined, and low-contrast).
+ */
+export function getParlorFloorTexture(theme: TableTheme): THREE.CanvasTexture {
+  const existing = parlorFloorCache.get(theme);
+  if (existing) return existing;
+
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const p = PARLOR_PALETTES[theme];
+
+  // 1. Warm hardwood planks across full 56x56 parlor floor
+  ctx.fillStyle = p.woodBase;
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 2026;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  const plankH = 32;
+  const rows = size / plankH;
+  for (let r = 0; r < rows; r++) {
+    const y = r * plankH;
+    const offset = (r % 3) * 96 + Math.floor(rand() * 24);
+    for (let x = -128; x < size + 128; x += 256) {
+      const px = x + offset;
+      const shade = rand();
+      ctx.fillStyle = shade < 0.33 ? p.woodDark : shade > 0.66 ? p.woodLight : p.woodBase;
+      ctx.globalAlpha = 0.28 + rand() * 0.22;
+      ctx.fillRect(px, y, 254, plankH - 1);
+
+      // Subtle wood grain fibers inside plank
+      ctx.strokeStyle = p.woodDark;
+      ctx.globalAlpha = 0.16;
+      ctx.lineWidth = 1;
+      for (let g = 0; g < 3; g++) {
+        const gy = y + 6 + g * 9 + (rand() - 0.5) * 3;
+        ctx.beginPath();
+        ctx.moveTo(px + 2, gy);
+        ctx.bezierCurveTo(px + 85, gy + 2, px + 170, gy - 2, px + 252, gy);
+        ctx.stroke();
+      }
+      // End seam
+      ctx.fillStyle = 'rgba(18, 10, 6, 0.38)';
+      ctx.globalAlpha = 1;
+      ctx.fillRect(px + 254, y, 2, plankH);
+    }
+    // Horizontal plank groove
+    ctx.fillStyle = 'rgba(16, 10, 6, 0.42)';
+    ctx.globalAlpha = 1;
+    ctx.fillRect(0, y + plankH - 1, size, 1.5);
+  }
+
+  // 2. Centered woven parlor carpet (maps to ~26x26 world units around the 18.2x18.2 table)
+  const rugMargin = Math.round(size * 0.255);
+  const rugSpan = size - rugMargin * 2;
+  ctx.save();
+  // Soft floor drop shadow around rug perimeter
+  ctx.shadowColor = 'rgba(8, 6, 5, 0.52)';
+  ctx.shadowBlur = 22;
+  const rugGrad = ctx.createRadialGradient(
+    size / 2,
+    size / 2,
+    rugSpan * 0.12,
+    size / 2,
+    size / 2,
+    rugSpan * 0.72
+  );
+  rugGrad.addColorStop(0, p.rugCenter);
+  rugGrad.addColorStop(0.65, p.rugMid);
+  rugGrad.addColorStop(1, p.rugEdge);
+  ctx.fillStyle = rugGrad;
+  ctx.beginPath();
+  ctx.roundRect(rugMargin, rugMargin, rugSpan, rugSpan, 14);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Fine woven linen crosshatch on rug
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(255, 248, 232, 0.035)';
+  ctx.lineWidth = 1;
+  for (let i = rugMargin; i < rugMargin + rugSpan; i += 6) {
+    ctx.beginPath();
+    ctx.moveTo(i, rugMargin);
+    ctx.lineTo(i, rugMargin + rugSpan);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(rugMargin, i);
+    ctx.lineTo(rugMargin + rugSpan, i);
+    ctx.stroke();
+  }
+
+  // Subtle traditional double-line gold silk rug border & corner fretwork
+  ctx.strokeStyle = p.rugTrim;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(rugMargin + 14, rugMargin + 14, rugSpan - 28, rugSpan - 28);
+  ctx.lineWidth = 1.8;
+  ctx.strokeRect(rugMargin + 26, rugMargin + 26, rugSpan - 52, rugSpan - 52);
+
+  // Corner key-fret ornaments on rug
+  const cLen = 28;
+  const drawRugCorner = (cx: number, cy: number, sx: number, sy: number) => {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + sy * cLen);
+    ctx.lineTo(cx + sx * 12, cy + sy * cLen);
+    ctx.lineTo(cx + sx * 12, cy + sy * 12);
+    ctx.lineTo(cx + sx * cLen, cy + sy * 12);
+    ctx.lineTo(cx + sx * cLen, cy);
+    ctx.stroke();
+  };
+  ctx.lineWidth = 2.2;
+  drawRugCorner(rugMargin + 14, rugMargin + 14, 1, 1);
+  drawRugCorner(rugMargin + rugSpan - 14, rugMargin + 14, -1, 1);
+  drawRugCorner(rugMargin + 14, rugMargin + rugSpan - 14, 1, -1);
+  drawRugCorner(rugMargin + rugSpan - 14, rugMargin + rugSpan - 14, -1, -1);
+  ctx.restore();
+
+  // 3. Soft grounded table shadow baked into the center of the rug (18.2 / 56 * 1024 ≈ 333px)
+  const tblPx = Math.round((18.2 / 56) * size);
+  const tblStart = (size - tblPx) / 2;
+  ctx.save();
+  ctx.shadowColor = 'rgba(4, 6, 8, 0.72)';
+  ctx.shadowBlur = 46;
+  ctx.fillStyle = 'rgba(6, 8, 10, 0.56)';
+  ctx.fillRect(tblStart + 8, tblStart + 8, tblPx - 16, tblPx - 16);
+  ctx.restore();
+
+  // 4. Gentle radial vignette toward far room edges so lighting feels intimate & cozy
+  const vig = ctx.createRadialGradient(size / 2, size / 2, size * 0.22, size / 2, size / 2, size * 0.56);
+  vig.addColorStop(0, 'rgba(255, 240, 210, 0.06)');
+  vig.addColorStop(0.6, 'rgba(0, 0, 0, 0)');
+  vig.addColorStop(1, 'rgba(8, 10, 14, 0.58)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 16;
+  tex.needsUpdate = true;
+  parlorFloorCache.set(theme, tex);
+  return tex;
+}
+
+/** Subtle wood-plank & weave normal map for the tea-parlor floor */
+export function getParlorFloorNormalMap(): THREE.CanvasTexture {
+  if (parlorFloorNormalCache) return parlorFloorNormalCache;
+  const size = 256;
+  const hCanvas = document.createElement('canvas');
+  hCanvas.width = size;
+  hCanvas.height = size;
+  const ctx = hCanvas.getContext('2d')!;
+  ctx.fillStyle = '#828282';
+  ctx.fillRect(0, 0, size, size);
+
+  const plankH = 32;
+  for (let y = 0; y < size; y += plankH) {
+    ctx.fillStyle = '#404040';
+    ctx.fillRect(0, y + plankH - 2, size, 2);
+    ctx.fillStyle = '#989898';
+    ctx.fillRect(0, y, size, 1);
+  }
+  parlorFloorNormalCache = heightCanvasToNormalTexture(hCanvas, 1.3, [4, 4]);
+  return parlorFloorNormalCache;
+}
+
+/**
+ * Serene low-contrast Chinese ink-wash mountain rice-paper screen texture (宣纸水墨远山屏风).
+ * Deliberately airy & muted so it frames the room peacefully without competing with the mahjong tiles.
+ */
+export function getInkScreenTexture(theme: TableTheme): THREE.CanvasTexture {
+  const existing = inkScreenCache.get(theme);
+  if (existing) return existing;
+
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const p = PARLOR_PALETTES[theme];
+
+  // Warm handmade Xuan rice-paper gradient
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, p.screenSkyTop);
+  sky.addColorStop(0.68, p.screenSkyBot);
+  sky.addColorStop(1, p.screenSkyTop);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle paper fibers
+  let seed = 8848;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  ctx.strokeStyle = 'rgba(120, 102, 74, 0.05)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * w;
+    const y = rand() * h;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (rand() - 0.5) * 44, y + (rand() - 0.5) * 14);
+    ctx.stroke();
+  }
+
+  // Soft golden moon / mist sun halo
+  const sun = ctx.createRadialGradient(w * 0.68, h * 0.3, 10, w * 0.68, h * 0.3, 150);
+  sun.addColorStop(0, p.sunGlow);
+  sun.addColorStop(0.55, 'rgba(246, 226, 178, 0.14)');
+  sun.addColorStop(1, 'rgba(246, 226, 178, 0)');
+  ctx.fillStyle = sun;
+  ctx.fillRect(0, 0, w, h);
+
+  // Three layered ink-wash mountain silhouettes with misty bases
+  const drawMountainLayer = (
+    baseY: number,
+    amp1: number,
+    amp2: number,
+    freq1: number,
+    phase: number,
+    fillStyle: string
+  ) => {
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let x = 0; x <= w; x += 8) {
+      const nx = x / w;
+      const ridge =
+        Math.sin(nx * Math.PI * freq1 + phase) * amp1 +
+        Math.sin(nx * Math.PI * (freq1 * 2.15) + phase * 1.7) * amp2 +
+        Math.cos(nx * Math.PI * 1.1 - 0.6) * (amp1 * 0.45);
+      ctx.lineTo(x, baseY - Math.max(0, ridge + amp1 * 0.65));
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+  };
+
+  drawMountainLayer(h * 0.72, 78, 28, 2.3, 0.4, p.mountainFar);
+  drawMountainLayer(h * 0.82, 66, 22, 2.9, 2.1, p.mountainMid);
+
+  // Soft misty cloud band between mid and near hills
+  const mist = ctx.createLinearGradient(0, h * 0.56, 0, h * 0.88);
+  mist.addColorStop(0, 'rgba(240, 234, 218, 0)');
+  mist.addColorStop(0.5, 'rgba(240, 234, 218, 0.34)');
+  mist.addColorStop(1, 'rgba(240, 234, 218, 0)');
+  ctx.fillStyle = mist;
+  ctx.fillRect(0, h * 0.56, w, h * 0.32);
+
+  drawMountainLayer(h * 0.94, 48, 18, 3.4, 3.8, p.mountainNear);
+
+  // Delicate ink bamboo fronds on far left & far right edges of the screen
+  ctx.save();
+  ctx.strokeStyle = p.mountainNear;
+  ctx.fillStyle = p.mountainNear;
+  const drawInkBamboo = (bx: number, lean: number) => {
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(bx, h);
+    ctx.quadraticCurveTo(bx + lean * 18, h * 0.6, bx + lean * 36, h * 0.22);
+    ctx.stroke();
+    for (let k = 0; k < 5; k++) {
+      const ly = h * (0.3 + k * 0.11);
+      const lx = bx + lean * (30 - k * 4);
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(lean * (0.45 + (k % 2) * 0.35));
+      ctx.beginPath();
+      ctx.ellipse(lean * 18, 0, 20, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  };
+  drawInkBamboo(56, 1);
+  drawInkBamboo(92, 0.7);
+  drawInkBamboo(w - 58, -1);
+  drawInkBamboo(w - 96, -0.7);
+  ctx.restore();
+
+  // Subtle vertical shoji wood-mullion grid lines
+  ctx.strokeStyle = 'rgba(72, 46, 28, 0.28)';
+  ctx.lineWidth = 3;
+  for (let i = 1; i < 8; i++) {
+    const gx = (w / 8) * i;
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, h);
+    ctx.stroke();
+  }
+  for (let j = 1; j < 4; j++) {
+    const gy = (h / 4) * j;
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(w, gy);
+    ctx.stroke();
+  }
+
+  // Gentle top & bottom darkening so screen integrates smoothly into room lighting
+  const edgeShade = ctx.createLinearGradient(0, 0, 0, h);
+  edgeShade.addColorStop(0, 'rgba(20, 16, 12, 0.28)');
+  edgeShade.addColorStop(0.2, 'rgba(20, 16, 12, 0)');
+  edgeShade.addColorStop(0.8, 'rgba(20, 16, 12, 0)');
+  edgeShade.addColorStop(1, 'rgba(20, 16, 12, 0.38)');
+  ctx.fillStyle = edgeShade;
+  ctx.fillRect(0, 0, w, h);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  inkScreenCache.set(theme, tex);
+  return tex;
+}
+
+/** Warm textured rice-paper glow texture for parlor floor lanterns */
+export function getLanternPaperTexture(): THREE.CanvasTexture {
+  if (lanternPaperCache) return lanternPaperCache;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const g = ctx.createLinearGradient(0, 0, 0, size);
+  g.addColorStop(0, '#c89b56');
+  g.addColorStop(0.28, '#f7dfaa');
+  g.addColorStop(0.52, '#fff0c8');
+  g.addColorStop(0.78, '#ecc580');
+  g.addColorStop(1, '#b88642');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  // Delicate horizontal bamboo ribs inside paper shade
+  ctx.strokeStyle = 'rgba(130, 82, 34, 0.24)';
+  ctx.lineWidth = 2;
+  for (let y = 32; y < size; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(size, y);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  lanternPaperCache = tex;
   return tex;
 }
