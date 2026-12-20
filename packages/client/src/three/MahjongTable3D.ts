@@ -494,8 +494,9 @@ export class MahjongTable3D {
   private facePlateGeo: THREE.ShapeGeometry;
   private contactShadowGeo: THREE.PlaneGeometry;
 
-  // Shared PBR materials + per-seat style material caches + ground AO uniform
+  // Shared PBR materials + per-seat style material caches + ground AO / face tone compensation uniforms
   private tableGroundAOUniform = { value: 1.0 };
+  private tileFaceExposureUniform = { value: 0.9 };
   private contactShadowMat: THREE.MeshBasicMaterial;
   private contactShadowLiftedMat: THREE.MeshBasicMaterial;
   private wallSeamShadowMat: THREE.MeshBasicMaterial;
@@ -947,11 +948,14 @@ export class MahjongTable3D {
   /**
    * Injects subtle negative MIP LOD bias on tile artwork textures so mid-distance hand & discard tiles
    * sample sharper higher-resolution mip levels without shimmering.
+   * For unlit MeshBasicMaterial tile faces, also applies an analytical inverse-ACES pre-compensation
+   * so downstream ACESFilmicToneMapping never clips minor RGB channels or over-saturates original artwork.
    */
   private applyCrispTileTextureSampling<T extends THREE.Material>(mat: T): T {
     const isBasic = mat instanceof THREE.MeshBasicMaterial;
+    const exposureUniform = this.tileFaceExposureUniform;
     mat.customProgramCacheKey = () =>
-      isBasic ? 'mahjong-crisp-tile-face-unlit-v1' : 'mahjong-crisp-tile-face-v1';
+      isBasic ? 'mahjong-crisp-tile-face-unlit-v2' : 'mahjong-crisp-tile-face-v1';
     mat.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <map_fragment>',
@@ -963,7 +967,44 @@ export class MahjongTable3D {
 	diffuseColor *= sampledDiffuseColor;
 #endif`
       );
-      if (!isBasic) {
+      if (isBasic) {
+        shader.uniforms.uTileFaceExposure = exposureUniform;
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform float uTileFaceExposure;
+vec3 inverseRRTAndODTFit( vec3 y ) {
+  y = clamp( y, 0.0, 0.98 );
+  vec3 a = 1.0 - 0.983729 * y;
+  vec3 b = 0.0245786 - 0.4329510 * y;
+  vec3 c = -0.000090537 - 0.238081 * y;
+  vec3 disc = max( vec3( 0.0 ), b * b - 4.0 * a * c );
+  return max( vec3( 0.0 ), ( -b + sqrt( disc ) ) / ( 2.0 * a ) );
+}
+vec3 inverseACESFilmic( vec3 targetLinear, float exposure ) {
+  const mat3 InvACESOutputMat = mat3(
+    vec3( 0.643038, 0.059269, 0.005962 ),
+    vec3( 0.311187, 0.931436, 0.063929 ),
+    vec3( 0.045775, 0.009295, 0.930118 )
+  );
+  const mat3 InvACESInputMat = mat3(
+    vec3(  1.764741, -0.147028, -0.036337 ),
+    vec3( -0.675778,  1.160252, -0.162436 ),
+    vec3( -0.088963, -0.013224,  1.198773 )
+  );
+  vec3 v = InvACESOutputMat * targetLinear;
+  v = inverseRRTAndODTFit( v );
+  v = InvACESInputMat * v;
+  return max( vec3( 0.0 ), v * ( 0.6 / max( exposure, 0.001 ) ) );
+}`
+          )
+          .replace(
+            '#include <opaque_fragment>',
+            `#include <opaque_fragment>
+gl_FragColor.rgb = inverseACESFilmic( gl_FragColor.rgb * 0.78, uTileFaceExposure );`
+          );
+      } else {
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <normal_fragment_maps>',
           `#ifdef USE_NORMALMAP_OBJECTSPACE
@@ -1114,6 +1155,7 @@ if ( uTableGroundAO > 0.001 ) {
       });
       this.tableGroundAOUniform.value = 1.0;
       this.renderer.toneMappingExposure = 0.9;
+      this.tileFaceExposureUniform.value = 0.9;
       this.aoDirty = true;
     } else if (quality === 'medium') {
       this.ensureAOPipeline();
@@ -1142,11 +1184,13 @@ if ( uTableGroundAO > 0.001 ) {
       });
       this.tableGroundAOUniform.value = 1.0;
       this.renderer.toneMappingExposure = 0.9;
+      this.tileFaceExposureUniform.value = 0.9;
       this.aoDirty = true;
     } else {
       if (this.gtaoPass) this.gtaoPass.enabled = false;
       this.tableGroundAOUniform.value = 0.0;
       this.renderer.toneMappingExposure = 0.84;
+      this.tileFaceExposureUniform.value = 0.84;
     }
 
     this.contactShadowMat.visible = enabled;
