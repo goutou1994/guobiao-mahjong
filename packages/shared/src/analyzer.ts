@@ -339,9 +339,13 @@ export function analyzeCurrentHand(input: PublicBoardInput): LiveHandAnalysis {
     addTrend('duan_yao', `中张牌（2~8）已达 ${simpleCount} 张，可搭配断幺凑番`);
   }
 
-  // 全带幺
-  if (termOrHonorCount >= 6 && melds.every((m) => m.tiles.some(isTerminalOrHonor))) {
-    addTrend('quan_dai_yao', `幺九与字牌偏多（${termOrHonorCount} 张），可考虑全带幺`);
+  // 全带幺 (use real outside-hand shanten instead of raw tile count so normal mid-tile hands don't false-trigger)
+  if (
+    termOrHonorCount >= 6 &&
+    melds.every((m) => m.tiles.some(isTerminalOrHonor)) &&
+    outsideHandShanten(counts, melds.length) <= 2
+  ) {
+    addTrend('quan_dai_yao', `全带幺仅 ${outsideHandShanten(counts, melds.length)} 向听，幺九与字牌结构完整`);
   }
 
   // 清龙 (include open chi melds in the target suit & verify at most 1 non-dragon open meld)
@@ -386,11 +390,28 @@ export function analyzeCurrentHand(input: PublicBoardInput): LiveHandAnalysis {
     addTrend('shi_san_yao', `十三幺仅 ${shanten.thirteenOrphans} 向听！`);
   }
 
-  // 五门齐
-  const hasWind = allTiles.some(isWindTile);
-  const hasDragon = allTiles.some(isDragonTile);
-  if (suitCounts[0] > 0 && suitCounts[1] > 0 && suitCounts[2] > 0 && hasWind && hasDragon) {
-    addTrend('wu_men_qi', '万筒条风箭五门已齐，保底 6 番趋势');
+  // 五门齐 (require real structure in all 5 groups — at least a pair/meld or >=2 tiles per group — not random singletons)
+  let windTileCount = 0;
+  let dragonTileCount = 0;
+  for (const t of allTiles) {
+    if (isWindTile(t)) windTileCount++;
+    else if (isDragonTile(t)) dragonTileCount++;
+  }
+  const hasWindPairOrMeld =
+    melds.some((m) => isWindTile(m.tiles[0])) ||
+    [27, 28, 29, 30].some((k) => counts[k] >= 2);
+  const hasDragonPairOrMeld =
+    melds.some((m) => isDragonTile(m.tiles[0])) ||
+    [31, 32, 33].some((k) => counts[k] >= 2);
+  if (
+    suitCounts[0] >= 2 &&
+    suitCounts[1] >= 2 &&
+    suitCounts[2] >= 2 &&
+    windTileCount >= 2 &&
+    dragonTileCount >= 2 &&
+    (hasWindPairOrMeld || hasDragonPairOrMeld)
+  ) {
+    addTrend('wu_men_qi', '万筒条风箭五门均具雏形，可结合刻子/顺子凑 6 番五门齐');
   }
 
   // 4. Tenpai / wait analysis
@@ -952,14 +973,18 @@ function outsideHandShanten(counts: readonly number[], openMelds: number): numbe
 /**
  * Local fair strategy recommender (strictly uses public visible info + own hand/melds/flowers).
  * Outputs Top 3~5 actionable routes within milliseconds.
+ * Pass `precomputedLive` when `analyzeCurrentHand(input)` has already been computed to avoid duplicate work.
  */
-export function recommendStrategies(input: PublicBoardInput): StrategyRecommendation[] {
+export function recommendStrategies(
+  input: PublicBoardInput,
+  precomputedLive?: LiveHandAnalysis
+): StrategyRecommendation[] {
   const { concealed, melds, flowerCount, visibleCounts } = input;
   const openCount = melds.length;
   const hasChiMeld = melds.some((m) => m.type === 'chi');
   const canPingHe = melds.every((m) => m.type === 'chi');
   const openTiles = melds.flatMap((m) => m.tiles);
-  const live = analyzeCurrentHand(input);
+  const live = precomputedLive ?? analyzeCurrentHand(input);
   const prevalentTile = WIND_EAST + input.prevalentWind;
   const seatTile = WIND_EAST + input.seatWind;
   const isClosed = melds.every((m) => m.type === 'an_kong');
@@ -1253,7 +1278,12 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       const openMatchesHalf = openTiles.every(
         (t) => isHonorTile(t) || (isSuitTile(t) && getSuitIndex(t) === s)
       );
-      if (openMatchesHalf && allSuitCounts[s] >= 5 && totalHonorCount >= 1) {
+      if (
+        openMatchesHalf &&
+        allSuitCounts[s] >= 5 &&
+        totalHonorCount >= 1 &&
+        halfFlushShanten(concealedCounts, openCount, s, openHasHonor, meldTileCounts) <= 4
+      ) {
         const ev = evaluateRouteWithShantenFn(
           concealed,
           (c) => halfFlushShanten(c, openCount, s, openHasHonor, meldTileCounts),
@@ -1279,7 +1309,16 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       const openMatchesFull = openTiles.every(
         (t) => isSuitTile(t) && getSuitIndex(t) === s
       );
-      if (openMatchesFull && allSuitCounts[s] >= 7) {
+      if (
+        openMatchesFull &&
+        allSuitCounts[s] >= 7 &&
+        filteredStandardShanten(
+          concealedCounts,
+          openCount,
+          (k) => isSuitTile(k) && getSuitIndex(k) === s,
+          meldTileCounts
+        ) <= 4
+      ) {
         const ev = evaluateRouteWithShantenFn(
           concealed,
           (c) =>
@@ -1463,10 +1502,46 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
     return (k: TileKind) => (needed.has(k) ? -40 : 60) + generalDiscardPriority(k);
   };
 
+  /**
+   * Mathematically lossless pruning for fixed-3-chow pattern families (清龙 / 三色三同顺 / 花龙 / 一色三步高 / 三色三步高):
+   * Since discarding 1 tile can never decrease shanten, we sort obtainable patterns by raw baseSh ascending
+   * and only run expensive discard/ukeire search on patterns whose baseSh <= bestFoundShanten!
+   */
+  const selectBestFixedChowsPattern = <M>(
+    candidates: Array<{ meta: M; target: [TileKind, TileKind, TileKind][]; baseSh: number }>,
+    maxShanten: number
+  ): { meta: M; ev: ReturnType<typeof evaluateRouteWithShantenFn> } | null => {
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => a.baseSh - b.baseSh);
+    let bestMeta: M | null = null;
+    let bestEval: ReturnType<typeof evaluateRouteWithShantenFn> | null = null;
+    for (const cand of candidates) {
+      if (cand.baseSh > maxShanten) break;
+      if (bestEval && cand.baseSh > bestEval.bestShanten) break;
+      const ev = evaluateRouteWithShantenFn(
+        concealed,
+        (c) => fixedThreeChowsShanten(c, melds, cand.target),
+        visibleCounts,
+        makeFixedChowsPriority(cand.target)
+      );
+      if (
+        ev.bestShanten <= maxShanten &&
+        ev.totalKeyDrawRemaining > 0 &&
+        (!bestEval ||
+          ev.bestShanten < bestEval.bestShanten ||
+          (ev.bestShanten === bestEval.bestShanten &&
+            ev.totalKeyDrawRemaining > bestEval.totalKeyDrawRemaining))
+      ) {
+        bestMeta = cand.meta;
+        bestEval = ev;
+      }
+    }
+    return bestMeta !== null && bestEval !== null ? { meta: bestMeta, ev: bestEval } : null;
+  };
+
   // Route 2B: 清龙 (16番, 123+456+789 in one suit)
   {
-    let bestDragonSuit = -1;
-    let bestDragonEval: ReturnType<typeof evaluateRouteWithShantenFn> | null = null;
+    const cands: Array<{ meta: number; target: [TileKind, TileKind, TileKind][]; baseSh: number }> = [];
     for (let s = 0; s < 3; s++) {
       const target: [TileKind, TileKind, TileKind][] = [
         [makeSuitTile(s, 1), makeSuitTile(s, 2), makeSuitTile(s, 3)],
@@ -1475,25 +1550,12 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       ];
       if (!isFixedThreeChowsObtainable(concealedCounts, melds, target, visibleCounts)) continue;
       const baseSh = fixedThreeChowsShanten(concealedCounts, melds, target);
-      if (baseSh > 4) continue;
-      const ev = evaluateRouteWithShantenFn(
-        concealed,
-        (c) => fixedThreeChowsShanten(c, melds, target),
-        visibleCounts,
-        makeFixedChowsPriority(target)
-      );
-      if (
-        ev.totalKeyDrawRemaining > 0 &&
-        (!bestDragonEval ||
-          ev.bestShanten < bestDragonEval.bestShanten ||
-          (ev.bestShanten === bestDragonEval.bestShanten &&
-            ev.totalKeyDrawRemaining > bestDragonEval.totalKeyDrawRemaining))
-      ) {
-        bestDragonSuit = s;
-        bestDragonEval = ev;
-      }
+      if (baseSh <= 3) cands.push({ meta: s, target, baseSh });
     }
-    if (bestDragonEval && bestDragonSuit >= 0 && bestDragonEval.bestShanten <= 3) {
+    const picked = selectBestFixedChowsPattern(cands, 3);
+    if (picked) {
+      const bestDragonSuit = picked.meta;
+      const bestDragonEval = picked.ev;
       const extra4th = fourthSetConfirmedFans();
       routes.push({
         id: `pure_straight_${bestDragonSuit}`,
@@ -1513,8 +1575,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
 
   // Route 2C: 三色三同顺 (8番, same sequence across all 3 suits)
   {
-    let bestRank = -1;
-    let bestMixedEval: ReturnType<typeof evaluateRouteWithShantenFn> | null = null;
+    const cands: Array<{ meta: number; target: [TileKind, TileKind, TileKind][]; baseSh: number }> = [];
     for (let r = 1; r <= 7; r++) {
       const target: [TileKind, TileKind, TileKind][] = [
         [makeSuitTile(0, r), makeSuitTile(0, r + 1), makeSuitTile(0, r + 2)],
@@ -1522,25 +1583,13 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         [makeSuitTile(2, r), makeSuitTile(2, r + 1), makeSuitTile(2, r + 2)],
       ];
       if (!isFixedThreeChowsObtainable(concealedCounts, melds, target, visibleCounts)) continue;
-      if (fixedThreeChowsShanten(concealedCounts, melds, target) > 3) continue;
-      const ev = evaluateRouteWithShantenFn(
-        concealed,
-        (c) => fixedThreeChowsShanten(c, melds, target),
-        visibleCounts,
-        makeFixedChowsPriority(target)
-      );
-      if (
-        ev.totalKeyDrawRemaining > 0 &&
-        (!bestMixedEval ||
-          ev.bestShanten < bestMixedEval.bestShanten ||
-          (ev.bestShanten === bestMixedEval.bestShanten &&
-            ev.totalKeyDrawRemaining > bestMixedEval.totalKeyDrawRemaining))
-      ) {
-        bestRank = r;
-        bestMixedEval = ev;
-      }
+      const baseSh = fixedThreeChowsShanten(concealedCounts, melds, target);
+      if (baseSh <= 2) cands.push({ meta: r, target, baseSh });
     }
-    if (bestMixedEval && bestRank >= 1 && bestMixedEval.bestShanten <= 2) {
+    const picked = selectBestFixedChowsPattern(cands, 2);
+    if (picked) {
+      const bestRank = picked.meta;
+      const bestMixedEval = picked.ev;
       const extra4th = fourthSetConfirmedFans();
       routes.push({
         id: `mixed_triple_chow_${bestRank}`,
@@ -1560,8 +1609,11 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
 
   // Route 2D: 花龙 (8番, 123 + 456 + 789 across 3 different suits)
   {
-    let bestPerm: [number, number, number] | null = null;
-    let bestHuaEval: ReturnType<typeof evaluateRouteWithShantenFn> | null = null;
+    const cands: Array<{
+      meta: [number, number, number];
+      target: [TileKind, TileKind, TileKind][];
+      baseSh: number;
+    }> = [];
     for (const perm of FLOWER_DRAGON_PERMS) {
       const target: [TileKind, TileKind, TileKind][] = [
         [makeSuitTile(0, perm[0]), makeSuitTile(0, perm[0] + 1), makeSuitTile(0, perm[0] + 2)],
@@ -1569,25 +1621,13 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
         [makeSuitTile(2, perm[2]), makeSuitTile(2, perm[2] + 1), makeSuitTile(2, perm[2] + 2)],
       ];
       if (!isFixedThreeChowsObtainable(concealedCounts, melds, target, visibleCounts)) continue;
-      if (fixedThreeChowsShanten(concealedCounts, melds, target) > 3) continue;
-      const ev = evaluateRouteWithShantenFn(
-        concealed,
-        (c) => fixedThreeChowsShanten(c, melds, target),
-        visibleCounts,
-        makeFixedChowsPriority(target)
-      );
-      if (
-        ev.totalKeyDrawRemaining > 0 &&
-        (!bestHuaEval ||
-          ev.bestShanten < bestHuaEval.bestShanten ||
-          (ev.bestShanten === bestHuaEval.bestShanten &&
-            ev.totalKeyDrawRemaining > bestHuaEval.totalKeyDrawRemaining))
-      ) {
-        bestPerm = perm;
-        bestHuaEval = ev;
-      }
+      const baseSh = fixedThreeChowsShanten(concealedCounts, melds, target);
+      if (baseSh <= 2) cands.push({ meta: perm, target, baseSh });
     }
-    if (bestHuaEval && bestPerm && bestHuaEval.bestShanten <= 2) {
+    const picked = selectBestFixedChowsPattern(cands, 2);
+    if (picked) {
+      const bestPerm = picked.meta;
+      const bestHuaEval = picked.ev;
       const desc = `${bestPerm[0]}${bestPerm[0] + 1}${bestPerm[0] + 2}万 + ${bestPerm[1]}${bestPerm[1] + 1}${bestPerm[1] + 2}筒 + ${bestPerm[2]}${bestPerm[2] + 1}${bestPerm[2] + 2}条`;
       const extra4th = fourthSetConfirmedFans();
       routes.push({
@@ -1608,8 +1648,6 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
 
   // Route 2E: 一色三步高 (16番, 3 shifted chows in 1 suit, step 1 or 2)
   {
-    let bestInfo: { suit: number; ranks: [number, number, number] } | null = null;
-    let bestStepEval: ReturnType<typeof evaluateRouteWithShantenFn> | null = null;
     const stepPatterns: [number, number, number][] = [
       [1, 2, 3],
       [2, 3, 4],
@@ -1620,6 +1658,11 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       [2, 4, 6],
       [3, 5, 7],
     ];
+    const cands: Array<{
+      meta: { suit: number; ranks: [number, number, number] };
+      target: [TileKind, TileKind, TileKind][];
+      baseSh: number;
+    }> = [];
     for (let s = 0; s < 3; s++) {
       for (const pat of stepPatterns) {
         const target: [TileKind, TileKind, TileKind][] = [
@@ -1628,26 +1671,14 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
           [makeSuitTile(s, pat[2]), makeSuitTile(s, pat[2] + 1), makeSuitTile(s, pat[2] + 2)],
         ];
         if (!isFixedThreeChowsObtainable(concealedCounts, melds, target, visibleCounts)) continue;
-        if (fixedThreeChowsShanten(concealedCounts, melds, target) > 3) continue;
-        const ev = evaluateRouteWithShantenFn(
-          concealed,
-          (c) => fixedThreeChowsShanten(c, melds, target),
-          visibleCounts,
-          makeFixedChowsPriority(target)
-        );
-        if (
-          ev.totalKeyDrawRemaining > 0 &&
-          (!bestStepEval ||
-            ev.bestShanten < bestStepEval.bestShanten ||
-            (ev.bestShanten === bestStepEval.bestShanten &&
-              ev.totalKeyDrawRemaining > bestStepEval.totalKeyDrawRemaining))
-        ) {
-          bestInfo = { suit: s, ranks: pat };
-          bestStepEval = ev;
-        }
+        const baseSh = fixedThreeChowsShanten(concealedCounts, melds, target);
+        if (baseSh <= 2) cands.push({ meta: { suit: s, ranks: pat }, target, baseSh });
       }
     }
-    if (bestStepEval && bestInfo && bestStepEval.bestShanten <= 2) {
+    const picked = selectBestFixedChowsPattern(cands, 2);
+    if (picked) {
+      const bestInfo = picked.meta;
+      const bestStepEval = picked.ev;
       const rDesc = bestInfo.ranks.map((r) => `${r}${r + 1}${r + 2}`).join('/');
       const extra4th = fourthSetConfirmedFans();
       routes.push({
@@ -1676,8 +1707,11 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
       [2, 0, 1],
       [2, 1, 0],
     ];
-    let bestMixedStepInfo: { baseRank: number; perm: [number, number, number] } | null = null;
-    let bestMixedStepEval: ReturnType<typeof evaluateRouteWithShantenFn> | null = null;
+    const cands: Array<{
+      meta: { baseRank: number; perm: [number, number, number] };
+      target: [TileKind, TileKind, TileKind][];
+      baseSh: number;
+    }> = [];
     for (let r = 1; r <= 5; r++) {
       for (const perm of suitPerms) {
         const target: [TileKind, TileKind, TileKind][] = [
@@ -1686,27 +1720,14 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
           [makeSuitTile(perm[2], r + 2), makeSuitTile(perm[2], r + 3), makeSuitTile(perm[2], r + 4)],
         ];
         if (!isFixedThreeChowsObtainable(concealedCounts, melds, target, visibleCounts)) continue;
-        if (fixedThreeChowsShanten(concealedCounts, melds, target) > 2) continue;
-        const ev = evaluateRouteWithShantenFn(
-          concealed,
-          (c) => fixedThreeChowsShanten(c, melds, target),
-          visibleCounts,
-          makeFixedChowsPriority(target)
-        );
-        if (
-          ev.totalKeyDrawRemaining > 0 &&
-          (!bestMixedStepEval ||
-            ev.bestShanten < bestMixedStepEval.bestShanten ||
-            (ev.bestShanten === bestMixedStepEval.bestShanten &&
-              ev.totalKeyDrawRemaining > bestMixedStepEval.totalKeyDrawRemaining))
-        ) {
-          bestMixedStepInfo = { baseRank: r, perm };
-          bestMixedStepEval = ev;
-        }
+        const baseSh = fixedThreeChowsShanten(concealedCounts, melds, target);
+        if (baseSh <= 2) cands.push({ meta: { baseRank: r, perm }, target, baseSh });
       }
     }
-    if (bestMixedStepEval && bestMixedStepInfo && bestMixedStepEval.bestShanten <= 2) {
-      const { baseRank: r, perm } = bestMixedStepInfo;
+    const picked = selectBestFixedChowsPattern(cands, 2);
+    if (picked) {
+      const { baseRank: r, perm } = picked.meta;
+      const bestMixedStepEval = picked.ev;
       const desc = `${r}${r + 1}${r + 2}${SUIT_NAMES[perm[0]]} + ${r + 1}${r + 2}${r + 3}${SUIT_NAMES[perm[1]]} + ${r + 2}${r + 3}${r + 4}${SUIT_NAMES[perm[2]]}`;
       const extra4th = fourthSetConfirmedFans();
       const baseEst = 6 + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th) + (isClosed ? 2 : 0);
@@ -1728,7 +1749,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
   }
 
   // Route 3: 七对 (24 番)
-  if (openCount === 0) {
+  if (openCount === 0 && calculateSevenPairsShanten(concealedCounts, 0) <= 3) {
     const eval7 = evaluateRouteWithShantenFn(
       concealed,
       (c) => calculateSevenPairsShanten(c, 0),
@@ -1760,7 +1781,7 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
   }
 
   // Route 4: 碰碰和 (6番 + 刻/花 >= 8番)
-  if (!hasChiMeld) {
+  if (!hasChiMeld && allPungsShanten(concealedCounts, openCount, meldTileCounts) <= 3) {
     const evalPung = evaluateRouteWithShantenFn(
       concealed,
       (c) => allPungsShanten(c, openCount, meldTileCounts),
@@ -1800,7 +1821,10 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
   }
 
   // Route 5: 断幺 (2番) + 平和/门清/花牌路线
-  if (!openTiles.some(isTerminalOrHonor)) {
+  if (
+    !openTiles.some(isTerminalOrHonor) &&
+    filteredStandardShanten(concealedCounts, openCount, isSimple, meldTileCounts) <= 3
+  ) {
     const evalSimple = evaluateRouteWithShantenFn(
       concealed,
       (c) => filteredStandardShanten(c, openCount, isSimple, meldTileCounts),
@@ -1836,7 +1860,10 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
   }
 
   // Route 5B: 全带幺 (4番 + 幺九刻/箭刻/花牌)
-  if (melds.every((m) => m.tiles.some(isTerminalOrHonor))) {
+  if (
+    melds.every((m) => m.tiles.some(isTerminalOrHonor)) &&
+    outsideHandShanten(concealedCounts, openCount) <= 2
+  ) {
     const evalOutside = evaluateRouteWithShantenFn(
       concealed,
       (c) => outsideHandShanten(c, openCount),
@@ -1874,7 +1901,10 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
     const obtainablePerms = KNITTED_SUIT_PERMS.filter((perm) =>
       isKnittedPermObtainable(perm, concealedCounts, visibleCounts)
     );
-    if (obtainablePerms.length > 0) {
+    if (
+      obtainablePerms.length > 0 &&
+      obtainableKnittedStraightShanten(concealedCounts, openCount, obtainablePerms) <= 3
+    ) {
       // Find the best obtainable knitted permutation for discard tie-breaking
       let bestPerm = obtainablePerms[0];
       let bestPermPresent = -1;
@@ -1917,7 +1947,10 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
   // Route 7: 全不靠 (12番) / 七星不靠 (24番)
   if (openCount === 0) {
     const obtainableHonorsPerms = getObtainableKnittedHonorsPerms(concealedCounts, visibleCounts);
-    if (obtainableHonorsPerms.length > 0) {
+    if (
+      obtainableHonorsPerms.length > 0 &&
+      obtainableKnittedHonorsShanten(concealedCounts, obtainableHonorsPerms) <= 3
+    ) {
       const evalBuka = evaluateRouteWithShantenFn(
         concealed,
         (c) => obtainableKnittedHonorsShanten(c, obtainableHonorsPerms),
@@ -1943,7 +1976,11 @@ export function recommendStrategies(input: PublicBoardInput): StrategyRecommenda
   }
 
   // Route 8: 十三幺 (88番) if genuinely close and still obtainable
-  if (openCount === 0 && canObtainThirteenOrphans(concealedCounts, visibleCounts)) {
+  if (
+    openCount === 0 &&
+    canObtainThirteenOrphans(concealedCounts, visibleCounts) &&
+    calculateThirteenOrphansShanten(concealedCounts, 0) <= 3
+  ) {
     const orphanSet = new Set<TileKind>(THIRTEEN_ORPHANS_KINDS);
     const eval13 = evaluateRouteWithShantenFn(
       concealed,

@@ -1,18 +1,41 @@
 import React from 'react';
-import { ChevronRight, Sparkles, TrendingUp, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import {
+  ChevronRight,
+  Compass,
+  Sparkles,
+  AlertTriangle,
+  CheckCircle2,
+  ArrowUpRight,
+} from 'lucide-react';
 import { tileKindToZh } from '@mahjong/shared';
 import { useGameStore } from '../store/gameStore';
-import { useHandAnalysis } from '../hooks/useHandAnalysis';
+import { useHandAnalysis, useStrategyRecommendations } from '../hooks/useHandAnalysis';
 import { TileMini } from './TileMini';
+
+const routeTagStyle = (tag: '最快听牌' | '稳达8番' | '高番路线') => {
+  if (tag === '稳达8番') return 'bg-emerald-950/75 text-emerald-200 border-emerald-400/50';
+  if (tag === '高番路线') return 'bg-[#d9a84e]/20 text-[#fae2a3] border-[#f2cb74]/60';
+  return 'bg-sky-950/75 text-sky-200 border-sky-400/50';
+};
 
 export const LiveAnalysisPanel: React.FC = () => {
   const gameState = useGameStore((s) => s.gameState);
   const showLivePanel = useGameStore((s) => s.showLivePanel);
   const setShowLivePanel = useGameStore((s) => s.setShowLivePanel);
+  const setShowRecommender = useGameStore((s) => s.setShowRecommender);
   const selectedTileId = useGameStore((s) => s.selectedTileId);
   const hoveredTileKind = useGameStore((s) => s.hoveredTileKind);
 
   const { analysis } = useHandAnalysis();
+  const recommenderEnabled = Boolean(
+    gameState &&
+      gameState.phase !== 'lobby' &&
+      gameState.mySeat !== null &&
+      gameState.config.enableRecommender
+  );
+  // Runs lazily on an idle frame ONLY while this panel is open & host allows recommender;
+  // shares cache with RecommenderModal so opening full details is instant (0ms).
+  const recommendedRoutes = useStrategyRecommendations(showLivePanel && recommenderEnabled);
 
   if (!gameState || gameState.phase === 'lobby' || !analysis) return null;
 
@@ -228,26 +251,66 @@ export const LiveAnalysisPanel: React.FC = () => {
           </div>
         )}
 
-        {/* Potential trends */}
-        {analysis.potentialTrends.length > 0 && (
+        {/* Unified Top 3 Strategy Recommendations (same engine & shared cache as top RecommenderModal) */}
+        {recommenderEnabled && recommendedRoutes.length > 0 && (
           <div className="space-y-1.5 pt-2 border-t border-[#d4a955]/25">
-            <div className="flex items-center gap-1 text-[11px] font-semibold text-[#9cb7de]">
-              <TrendingUp className="w-3.5 h-3.5 text-[#7dd3fc]" />
-              <span>潜在做牌方向</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 text-[11px] font-semibold text-[#9cb7de]">
+                <Compass className="w-3.5 h-3.5 text-[#6ee7b7]" />
+                <span>推荐做牌路线</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRecommender(true)}
+                className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#fae2a3] hover:text-[#fff6dc] transition-colors"
+              >
+                <span>详细推演</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </button>
             </div>
             <div className="space-y-1.5">
-              {analysis.potentialTrends.map((t) => (
-                <div key={t.id} className="p-2 rounded-lg ms-card">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[#c7e0ff]">{t.name}</span>
-                    <span className="text-[10px] font-extrabold text-[#fae2a3]">
-                      {t.points} 番
+              {recommendedRoutes.slice(0, 3).map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setShowRecommender(true)}
+                  className="w-full text-left p-2 rounded-lg ms-card hover:border-[#f2cb74]/70 transition-colors space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-bold text-[#fff5dc] truncate">{r.title}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full border text-[9px] font-bold shrink-0 ${routeTagStyle(r.tag)}`}
+                    >
+                      {r.tag}
                     </span>
                   </div>
-                  <div className="text-[10px] text-[#9cb7de] mt-0.5 leading-relaxed">
-                    {t.reason}
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="text-[#9cb7de]">
+                      {r.shanten < 0
+                        ? '可直接和牌'
+                        : r.shanten === 0
+                          ? '已听牌'
+                          : `${r.shanten} 向听`}
+                      {r.totalKeyDrawRemaining > 0 && ` · 进张 ${r.totalKeyDrawRemaining} 张`}
+                    </span>
+                    <span className="font-extrabold text-[#fae2a3] shrink-0">
+                      约 {r.estimatedFan} 番
+                    </span>
                   </div>
-                </div>
+                  {r.recommendedDiscards.length > 0 && (
+                    <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                      <span className="text-[10px] text-rose-300 font-semibold">建议打：</span>
+                      {r.recommendedDiscards.map((k) => (
+                        <span
+                          key={k}
+                          className="px-1.5 py-0.2 rounded bg-[#071126] border border-rose-400/35 text-[10px] font-bold text-[#fff5dc]"
+                        >
+                          {tileKindToZh(k)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </button>
               ))}
             </div>
           </div>

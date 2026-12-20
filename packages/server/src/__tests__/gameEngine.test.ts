@@ -433,38 +433,42 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(fanIds).toContain('miao_shou_hui_chun');
   });
 
-  it('handles offline host transfer, offline kick in lobby, and clean returnToLobby reset', () => {
+  it('vacates seat immediately on disconnect in lobby, transfers host, and clears offline humans on returnToLobby', () => {
     const engine = new MahjongGameEngine();
     expect(engine.joinHuman('h0', '房主').ok).toBe(true);
     expect(engine.joinHuman('h1', '玩家B').ok).toBe(true);
     expect(engine.joinHuman('h2', '玩家C').ok).toBe(true);
 
-    // Non-host offline player can be kicked by host in lobby
-    engine.disconnectHuman('h2');
-    expect(engine.kickOfflinePlayerInLobby('h0', 1).ok).toBe(false); // seat 1 is online
-    expect(engine.kickOfflinePlayerInLobby('h0', 2).ok).toBe(true);
+    // Non-host disconnects in lobby -> seat is vacated immediately (no lingering offline ghost)
+    expect(engine.disconnectHuman('h2')).toBe(2);
     expect(engine.players[2]).toBeNull();
 
-    // Host goes offline -> transfers host to connected human (seat 1)
-    engine.disconnectHuman('h0');
-    expect(engine.transferHostIfOfflineInLobby()).toBe(true);
-    expect(engine.players[0]?.isHost).toBe(false);
+    // Host disconnects in lobby -> seat 0 is vacated immediately & host transfers to connected human (seat 1)
+    expect(engine.disconnectHuman('h0')).toBe(0);
+    expect(engine.players[0]).toBeNull();
     expect(engine.players[1]?.isHost).toBe(true);
 
-    // Rejoin seat 0, fill bots, start & return to lobby -> clean state reset
+    // Rejoin into vacated seat 0, fill bots, start match
     expect(engine.joinHuman('h0', '房主').ok).toBe(true);
+    expect(engine.players[0]?.token).toBe('h0');
     expect(engine.addBot('h1').ok).toBe(true);
     expect(engine.addBot('h1').ok).toBe(true);
     expect(engine.startMatch('h1').ok).toBe(true);
     expect(engine.roundNumber).toBe(1);
+
+    // Mid-game disconnect preserves seat 0 for reconnect; returning to lobby evicts offline human cleanly
+    expect(engine.disconnectHuman('h0')).toBe(0);
+    expect(engine.players[0]?.connected).toBe(false);
     expect(engine.returnToLobby('h1').ok).toBe(true);
     expect(engine.phase).toBe('lobby');
     expect(engine.roundNumber).toBe(0);
     expect(engine.wall.length).toBe(0);
     expect(engine.lastEvent).toBeNull();
+    expect(engine.players[0]).toBeNull();
+    expect(engine.players[1]?.isHost).toBe(true);
   });
 
-  it('prevents room deadlock when host goes offline during match or before another human joins lobby', () => {
+  it('prevents room deadlock when host goes offline during match or leaves lobby with bots', () => {
     // 1. Host goes offline during match -> when round ends, host auto-transfers to online human!
     const engine = setup4PlayerEngine({ enableFlowers: false, matchLength: 'round' });
     const h0 = parseTileCodes('1m 3m 5m 7m 9m 2p 4p 6p 8p 1s 3s 5s 7s');
@@ -487,33 +491,33 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(engine.startNextRound('tok1').ok).toBe(true);
     expect(engine.roundNumber).toBe(2);
 
-    // 2. Host disconnects in lobby, grace expires, THEN a new human joins -> new human takes host!
+    // 2. Sole host leaves lobby -> seat 0 is immediately vacated, so a new human takes seat 0 as host!
     const lobbyEngine = new MahjongGameEngine({ offlineGraceSec: 5 });
     expect(lobbyEngine.joinHuman('oldHost', '旧房主').ok).toBe(true);
-    lobbyEngine.disconnectHuman('oldHost');
-    // Simulate grace period already elapsed
-    lobbyEngine.players[0]!.disconnectedAt = Date.now() - 10_000;
-    expect(lobbyEngine.joinHuman('newHuman', '新房主').ok).toBe(true);
-    expect(lobbyEngine.players[0]!.isHost).toBe(false);
-    expect(lobbyEngine.players[1]!.isHost).toBe(true);
+    expect(lobbyEngine.disconnectHuman('oldHost')).toBe(0);
+    expect(lobbyEngine.players[0]).toBeNull();
+    const joinedNew = lobbyEngine.joinHuman('newHuman', '新房主');
+    expect(joinedNew.ok).toBe(true);
+    expect(joinedNew.seat).toBe(0);
+    expect(lobbyEngine.players[0]!.isHost).toBe(true);
 
     // 3. offlineGraceSec=0 clamps to 5 (not 20)
     expect(lobbyEngine.updateConfig('newHuman', { offlineGraceSec: 0 }).ok).toBe(true);
     expect(lobbyEngine.config.offlineGraceSec).toBe(5);
 
-    // 4. Full lobby deadlock recovery: sole offline host past grace + 3 bots -> new human evicts 1 bot and becomes host!
-    const fullDeadlock = new MahjongGameEngine({ offlineGraceSec: 5 });
-    expect(fullDeadlock.joinHuman('goneHost', '离线房主').ok).toBe(true);
-    expect(fullDeadlock.addBot('goneHost').ok).toBe(true);
-    expect(fullDeadlock.addBot('goneHost').ok).toBe(true);
-    expect(fullDeadlock.addBot('goneHost').ok).toBe(true);
-    fullDeadlock.disconnectHuman('goneHost');
-    fullDeadlock.players[0]!.disconnectedAt = Date.now() - 10_000;
-    const rescued = fullDeadlock.joinHuman('freshHuman', '新玩家');
+    // 4. Sole host + 3 bots in lobby: host leaves -> seat 0 is vacated -> new human takes seat 0 & becomes host!
+    const fullLobby = new MahjongGameEngine({ offlineGraceSec: 5 });
+    expect(fullLobby.joinHuman('goneHost', '离开的房主').ok).toBe(true);
+    expect(fullLobby.addBot('goneHost').ok).toBe(true);
+    expect(fullLobby.addBot('goneHost').ok).toBe(true);
+    expect(fullLobby.addBot('goneHost').ok).toBe(true);
+    expect(fullLobby.disconnectHuman('goneHost')).toBe(0);
+    expect(fullLobby.players[0]).toBeNull();
+    const rescued = fullLobby.joinHuman('freshHuman', '新玩家');
     expect(rescued.ok).toBe(true);
-    expect(fullDeadlock.players[0]?.token).toBe('goneHost'); // offline human preserved!
-    expect(fullDeadlock.players[0]?.isHost).toBe(false);
-    expect(fullDeadlock.players[rescued.seat!]?.isHost).toBe(true);
+    expect(rescued.seat).toBe(0);
+    expect(fullLobby.players[0]?.token).toBe('freshHuman');
+    expect(fullLobby.players[0]?.isHost).toBe(true);
   });
 
   it('preserves full atomic recentEvents batch (an_kong + flower + draw) with strict view culling', () => {
@@ -556,7 +560,7 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     ]);
   });
 
-  it('recovers lobby deadlock when all 4 seats are offline humans past grace and rejects autoplay toggle in lobby', () => {
+  it('vacates all seats cleanly when all 4 humans leave lobby and rejects autoplay toggle in lobby', () => {
     const engine = new MahjongGameEngine({ offlineGraceSec: 5 });
     expect(engine.joinHuman('u0', '甲').ok).toBe(true);
     expect(engine.joinHuman('u1', '乙').ok).toBe(true);
@@ -567,21 +571,18 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(engine.toggleAutoPlay(0, true)).toBe(false);
     expect(engine.players[0]!.autoPlay).toBe(false);
 
-    // All 4 humans disconnect past grace period (u1 disconnected earliest)
-    const now = Date.now();
+    // All 4 humans leave lobby -> all seats are immediately vacated
     for (let s = 0; s < 4; s++) {
-      engine.disconnectHuman(`u${s}`);
-      engine.players[s]!.disconnectedAt = now - 10_000;
+      expect(engine.disconnectHuman(`u${s}`)).toBe(s);
     }
-    engine.players[1]!.disconnectedAt = now - 30_000;
+    expect(engine.players).toEqual([null, null, null, null]);
 
-    // A fresh human joining must evict the longest-offline seat (seat 1) and take host
+    // A fresh human joining takes seat 0 and becomes host cleanly
     const joined = engine.joinHuman('u4', '新玩家');
     expect(joined.ok).toBe(true);
-    expect(joined.seat).toBe(1);
-    expect(engine.players[1]?.token).toBe('u4');
-    expect(engine.players[1]?.isHost).toBe(true);
-    expect(engine.players[0]?.isHost).toBe(false);
+    expect(joined.seat).toBe(0);
+    expect(engine.players[0]?.token).toBe('u4');
+    expect(engine.players[0]?.isHost).toBe(true);
   });
 
   it('allows host to abort an active match mid-game back to lobby while blocking non-hosts', () => {

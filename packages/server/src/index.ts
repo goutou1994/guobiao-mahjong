@@ -266,6 +266,8 @@ const httpServer = http.createServer(app);
 const io = new Server(httpServer, {
   ...(inviteGate.enabled ? {} : { cors: { origin: '*' } }),
   allowRequest: inviteGate.createEngineAllowRequest(),
+  pingInterval: 10000,
+  pingTimeout: 10000,
 });
 io.use(inviteGate.createSocketMiddleware());
 
@@ -487,12 +489,12 @@ io.on('connection', (socket) => {
       }
 
       socketToToken.set(socket.id, token);
-      // If this socket previously held a different seated token, cleanly mark that previous seat offline
+      // If this socket previously held a different seated token, cleanly disconnect/vacate that previous seat
       if (prevToken && prevToken !== token) {
         const stillBound = [...socketToToken.values()].includes(prevToken);
         if (!stillBound) {
           const prevSeat = engine.disconnectHuman(prevToken);
-          if (prevSeat !== null) {
+          if (prevSeat !== null && engine.phase !== 'lobby') {
             scheduleOfflineTimer(prevToken);
           }
         }
@@ -758,9 +760,10 @@ io.on('connection', (socket) => {
     const seat = engine.disconnectHuman(token);
     if (seat !== null) {
       broadcastState();
-      // Auto-enable hosting after offlineGraceSec if still disconnected during active match
-      // (or transfer host in lobby if another connected human is waiting)
-      scheduleOfflineTimer(token);
+      // In active matches, auto-enable hosting after offlineGraceSec (in lobby, disconnectHuman already vacated the seat)
+      if (engine.phase !== 'lobby') {
+        scheduleOfflineTimer(token);
+      }
     }
   });
 });

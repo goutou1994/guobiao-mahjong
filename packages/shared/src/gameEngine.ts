@@ -381,6 +381,11 @@ export class MahjongGameEngine {
   public disconnectHuman(token: string): number | null {
     const seat = this.findSeatByToken(token);
     if (seat === null) return null;
+    if (this.phase === 'lobby') {
+      // In lobby (before match starts), leaving/closing the page immediately vacates the seat
+      this.leaveSeatInLobby(token);
+      return seat;
+    }
     const p = this.players[seat]!;
     p.connected = false;
     p.disconnectedAt = Date.now();
@@ -394,7 +399,9 @@ export class MahjongGameEngine {
     const wasHost = this.players[seat]!.isHost;
     this.players[seat] = null;
     if (wasHost) {
-      const nextHuman = this.players.find((p) => p && !p.isBot);
+      const nextHuman =
+        this.players.find((p) => p && !p.isBot && p.connected) ??
+        this.players.find((p) => p && !p.isBot);
       if (nextHuman) nextHuman.isHost = true;
     }
     return true;
@@ -596,16 +603,26 @@ export class MahjongGameEngine {
     this.turnDeadline = null;
     this.lastEvent = null;
     this.recentEvents = [];
-    for (const p of this.players) {
-      if (p) {
-        p.hand = [];
-        p.melds = [];
-        p.flowers = [];
-        p.discards = [];
-        p.drawnTileId = null;
-        p.passedHu = false;
-        p.autoPlay = false;
+    let hostRemoved = false;
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (!p) continue;
+      if (!p.isBot && !p.connected) {
+        if (p.isHost) hostRemoved = true;
+        this.players[i] = null;
+        continue;
       }
+      p.hand = [];
+      p.melds = [];
+      p.flowers = [];
+      p.discards = [];
+      p.drawnTileId = null;
+      p.passedHu = false;
+      p.autoPlay = false;
+    }
+    if (hostRemoved || !this.players.some((p) => p && !p.isBot && p.isHost)) {
+      const nextHost = this.players.find((p) => p && !p.isBot && p.connected);
+      if (nextHost) nextHost.isHost = true;
     }
     return { ok: true };
   }

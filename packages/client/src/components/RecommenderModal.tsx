@@ -2,14 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { BookOpen, ChevronDown, ChevronUp, Compass, ShieldCheck, X } from 'lucide-react';
 import {
   FAN_MAP,
-  recommendStrategies,
   tileKindToZh,
   type FanDefinition,
   type FanId,
   type StrategyRecommendation,
 } from '@mahjong/shared';
 import { useGameStore } from '../store/gameStore';
-import { useHandAnalysis } from '../hooks/useHandAnalysis';
+import { useStrategyRecommendations } from '../hooks/useHandAnalysis';
 import { TileMini } from './TileMini';
 
 const tagStyle = (tag: '最快听牌' | '稳达8番' | '高番路线') => {
@@ -212,12 +211,7 @@ export const RecommenderModal: React.FC = () => {
   const gameState = useGameStore((s) => s.gameState);
   const enabled = gameState?.config.enableRecommender ?? true;
   const isPlaying = Boolean(gameState && gameState.phase !== 'lobby');
-  const { publicInput } = useHandAnalysis();
-
-  const routes = useMemo(() => {
-    if (!show || !enabled || !isPlaying || !publicInput) return [];
-    return recommendStrategies(publicInput);
-  }, [show, enabled, isPlaying, publicInput]);
+  const routes = useStrategyRecommendations(show && enabled && isPlaying, { sync: true });
 
   if (!show || !enabled || !isPlaying) return null;
 
