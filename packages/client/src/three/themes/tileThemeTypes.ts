@@ -140,17 +140,16 @@ export function drawEngravedText(
   }
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-  ctx.fillText(text, x + 3, y + 4);
+  ctx.fillText(text, x + 1.6, y + 2.0);
 
-  ctx.shadowColor = 'rgba(15, 23, 42, 0.25)';
-  ctx.shadowBlur = 4;
-  ctx.shadowOffsetX = -1.5;
-  ctx.shadowOffsetY = -1.5;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.fillText(text, x - 1.0, y - 1.0);
+
   ctx.fillStyle = fillStyle;
   ctx.fillText(text, x, y);
 
-  ctx.shadowColor = 'transparent';
-  ctx.lineWidth = 2.5;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 1.8;
   ctx.strokeStyle = strokeColor;
   ctx.strokeText(text, x, y);
   ctx.restore();
@@ -164,10 +163,12 @@ export function drawCornerRank(
 ): void {
   if (bumpMode) return;
   ctx.save();
-  ctx.font = '800 46px "PingFang SC", "Microsoft YaHei", sans-serif';
-  ctx.fillStyle = color;
+  ctx.font = '800 48px "PingFang SC", "Microsoft YaHei", sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.fillText(label, 41.2, 35.4);
+  ctx.fillStyle = color;
   ctx.fillText(label, 40, 34);
   ctx.restore();
 }

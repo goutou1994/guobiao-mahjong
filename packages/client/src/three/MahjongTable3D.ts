@@ -12,7 +12,6 @@ import {
 import {
   getTileBackTexture,
   getTileFaceTexture,
-  getTileNormalTexture,
   onGpuThemeEvicted,
   prewarmTileThemeTextures,
   setPinnedGpuThemes,
@@ -89,15 +88,15 @@ function computeOptimalPixelRatio(
   isLowTier: boolean
 ): number {
   const rawDpr = window.devicePixelRatio || 1;
-  const maxDpr = isLowTier ? 1.25 : isSmallTouch ? 1.5 : 2;
-  // Soft physical pixel budget keeps 4K/5K Retina monitors & 3x phones crisp without wasting fill-rate
-  const maxPixels = isLowTier ? 1_280_000 : isSmallTouch ? 1_250_000 : 3_686_400; // ~2560x1440 cap
+  const maxDpr = isLowTier ? 1.5 : 2;
+  // Allow full native DPR up to 4K physical pixels on desktop so 1080p@2x / 1440p@1.5x / Retina displays stay razor sharp
+  const maxPixels = isLowTier ? 1_600_000 : isSmallTouch ? 2_073_600 : 8_294_400;
   const area = Math.max(1, w * h);
   const budgetDpr = Math.sqrt(maxPixels / area);
   return Math.max(1, Math.min(rawDpr, maxDpr, budgetDpr));
 }
 
-/** Single-pass composite: multiplies linear scene with denoised AO + ACES Filmic ToneMapping + sRGB OETF */
+/** Single-pass composite: multiplies linear scene with denoised AO + ACES Filmic ToneMapping + sRGB OETF + gentle CAS sharpening */
 function createAOCompositeMaterial(): THREE.RawShaderMaterial {
   return new THREE.RawShaderMaterial({
     name: 'MahjongAOCompositeShader',
@@ -110,6 +109,8 @@ function createAOCompositeMaterial(): THREE.RawShaderMaterial {
       tAO: { value: null },
       aoIntensity: { value: 0.84 },
       toneMappingExposure: { value: 0.9 },
+      uTexelSize: { value: new THREE.Vector2(1 / 1920, 1 / 1080) },
+      uSharpness: { value: 0.52 },
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -128,15 +129,36 @@ function createAOCompositeMaterial(): THREE.RawShaderMaterial {
       uniform sampler2D tDiffuse;
       uniform sampler2D tAO;
       uniform float aoIntensity;
+      uniform vec2 uTexelSize;
+      uniform float uSharpness;
       #include <tonemapping_pars_fragment>
       #include <colorspace_pars_fragment>
       varying vec2 vUv;
+
+      vec3 toDisplay( vec3 lin, float aoFactor ) {
+        vec3 mapped = ACESFilmicToneMapping( lin * aoFactor );
+        return sRGBTransferOETF( vec4( mapped, 1.0 ) ).rgb;
+      }
+
       void main() {
         vec4 baseColor = texture2D( tDiffuse, vUv );
         float ao = texture2D( tAO, vUv ).r;
-        baseColor.rgb *= mix( 1.0, ao, aoIntensity );
-        baseColor.rgb = ACESFilmicToneMapping( baseColor.rgb );
-        gl_FragColor = sRGBTransferOETF( baseColor );
+        float aoFactor = mix( 1.0, ao, aoIntensity );
+
+        vec3 c = toDisplay( baseColor.rgb, aoFactor );
+        if ( uSharpness > 0.001 ) {
+          vec3 n = toDisplay( texture2D( tDiffuse, vUv + vec2( 0.0, uTexelSize.y ) ).rgb, aoFactor );
+          vec3 s = toDisplay( texture2D( tDiffuse, vUv - vec2( 0.0, uTexelSize.y ) ).rgb, aoFactor );
+          vec3 e = toDisplay( texture2D( tDiffuse, vUv + vec2( uTexelSize.x, 0.0 ) ).rgb, aoFactor );
+          vec3 w = toDisplay( texture2D( tDiffuse, vUv - vec2( uTexelSize.x, 0.0 ) ).rgb, aoFactor );
+
+          vec3 mn = min( min( min( n, s ), min( e, w ) ), c );
+          vec3 mx = max( max( max( n, s ), max( e, w ) ), c );
+          vec3 amp = sqrt( clamp( min( mn, 1.0 - mx ) / max( mx, vec3( 1e-4 ) ), 0.0, 1.0 ) );
+          vec3 weight = amp * ( -0.125 * uSharpness );
+          c = clamp( ( c + ( n + s + e + w ) * weight ) / ( 1.0 + 4.0 * weight ), 0.0, 1.0 );
+        }
+        gl_FragColor = vec4( c, baseColor.a );
       }
     `,
     depthTest: false,
@@ -216,7 +238,7 @@ interface DiscardDropAnim {
   targetRotZ: number;
   startTime: number;
   duration: number;
-  activeDropMats: THREE.MeshStandardMaterial[];
+  activeDropMats: THREE.Material[];
   restorePairs: Array<{ mesh: THREE.Mesh; originalMat: THREE.Material; part: string }>;
   contactShadowMesh: THREE.Mesh;
   contactShadowMat: THREE.MeshBasicMaterial;
@@ -484,7 +506,7 @@ export class MahjongTable3D {
   // Persistent pre-compiled transparent materials reused by discard drop animations (zero shader compile / clone stall)
   private dropIvoryMat: THREE.MeshStandardMaterial;
   private dropBackMat: THREE.MeshStandardMaterial;
-  private dropFaceMat: THREE.MeshStandardMaterial;
+  private dropFaceMat: THREE.MeshBasicMaterial;
   private dropBackArtMat: THREE.MeshStandardMaterial;
   private dropContactShadowMat: THREE.MeshBasicMaterial;
   private feltMat: THREE.MeshStandardMaterial;
@@ -498,7 +520,7 @@ export class MahjongTable3D {
   private parlorDisposables: Array<{ dispose: () => void }> = [];
   private ivoryMatCache = new Map<TileThemeId, THREE.MeshStandardMaterial>();
   private backCapMatCache = new Map<string, THREE.MeshStandardMaterial>();
-  private faceMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  private faceMatCache = new Map<string, THREE.MeshBasicMaterial>();
   private backArtMatCache = new Map<TileThemeId, THREE.MeshStandardMaterial>();
   private unsubThemeEvents: (() => void) | null = null;
   private unsubGpuEvict: (() => void) | null = null;
@@ -744,7 +766,6 @@ export class MahjongTable3D {
 
     // Pre-allocated transparent materials for discard drop VFX (reused every turn -> zero material.clone() & zero GPU shader compile stalls)
     const warmFaceTex = getTileFaceTexture(0, initialTileTheme);
-    const warmNormalTex = getTileNormalTexture(0, initialTileTheme);
     this.dropIvoryMat = new THREE.MeshStandardMaterial({
       color: 0xf0e6d2,
       normalMap: ivoryNormal,
@@ -763,25 +784,25 @@ export class MahjongTable3D {
       transparent: true,
       opacity: 1,
     });
-    this.dropFaceMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: warmFaceTex,
-      normalMap: warmNormalTex,
-      normalScale: new THREE.Vector2(0.95, 0.95),
-      roughness: 0.38,
-      metalness: 0.01,
-      transparent: true,
-      opacity: 1,
-    });
-    this.dropBackArtMat = new THREE.MeshStandardMaterial({
-      map: warmFaceTex,
-      normalMap: ivoryNormal,
-      normalScale: new THREE.Vector2(0.14, 0.14),
-      roughness: 0.3,
-      metalness: 0.02,
-      transparent: true,
-      opacity: 1,
-    });
+    this.dropFaceMat = this.applyCrispTileTextureSampling(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        map: warmFaceTex,
+        transparent: true,
+        opacity: 1,
+      })
+    );
+    this.dropBackArtMat = this.applyCrispTileTextureSampling(
+      new THREE.MeshStandardMaterial({
+        map: warmFaceTex,
+        normalMap: ivoryNormal,
+        normalScale: new THREE.Vector2(0.14, 0.14),
+        roughness: 0.3,
+        metalness: 0.02,
+        transparent: true,
+        opacity: 1,
+      })
+    );
     this.dropContactShadowMat = this.contactShadowMat.clone();
 
     const feltPBR = getFeltPBRMaps();
@@ -869,7 +890,7 @@ export class MahjongTable3D {
     const desiredSamples =
       !this.renderer.capabilities.isWebGL2 || this.isLowTierGPU
         ? 0
-        : dpr >= 1.45 || this.isSmallTouchViewport
+        : this.isSmallTouchViewport
           ? 2
           : 4;
     const msaaSamples = Math.min(desiredSamples, maxSamples);
@@ -886,6 +907,7 @@ export class MahjongTable3D {
     );
 
     this.compositeMat = createAOCompositeMaterial();
+    this.compositeMat.uniforms.uTexelSize.value.set(1 / rw, 1 / rh);
     this.compositeQuad = new FullScreenQuad(this.compositeMat);
     this.aoDirty = true;
   }
@@ -897,6 +919,9 @@ export class MahjongTable3D {
     const rh = Math.max(1, Math.round(h * dpr));
     this.sceneRT.setSize(rw, rh);
     this.gtaoPass.setSize(rw, rh);
+    if (this.compositeMat) {
+      this.compositeMat.uniforms.uTexelSize.value.set(1 / rw, 1 / rh);
+    }
     this.aoDirty = true;
   }
 
@@ -920,13 +945,61 @@ export class MahjongTable3D {
   }
 
   /**
+   * Injects subtle negative MIP LOD bias on tile artwork textures so mid-distance hand & discard tiles
+   * sample sharper higher-resolution mip levels without shimmering.
+   */
+  private applyCrispTileTextureSampling<T extends THREE.Material>(mat: T): T {
+    const isBasic = mat instanceof THREE.MeshBasicMaterial;
+    mat.customProgramCacheKey = () =>
+      isBasic ? 'mahjong-crisp-tile-face-unlit-v1' : 'mahjong-crisp-tile-face-v1';
+    mat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+	vec4 sampledDiffuseColor = texture2D( map, vMapUv, -0.6 );
+	#ifdef DECODE_VIDEO_TEXTURE
+		sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
+	#endif
+	diffuseColor *= sampledDiffuseColor;
+#endif`
+      );
+      if (!isBasic) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <normal_fragment_maps>',
+          `#ifdef USE_NORMALMAP_OBJECTSPACE
+	normal = texture2D( normalMap, vNormalMapUv, -0.3 ).xyz * 2.0 - 1.0;
+	#ifdef FLIP_SIDED
+		normal = - normal;
+	#endif
+	#ifdef DOUBLE_SIDED
+		normal = normal * faceDirection;
+	#endif
+	normal = normalize( normalMatrix * normal );
+#elif defined( USE_NORMALMAP_TANGENTSPACE )
+	vec3 mapN = texture2D( normalMap, vNormalMapUv, -0.3 ).xyz * 2.0 - 1.0;
+	mapN.xy *= normalScale;
+	normal = normalize( tbn * mapN );
+#elif defined( USE_BUMPMAP )
+	normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd(), faceDirection );
+#endif`
+        );
+      }
+    };
+    return mat;
+  }
+
+  /**
    * Injects subtle physically-based world-Y tabletop proximity occlusion into tile/dice materials.
    * Side walls and lower bevels touching the dark wool felt (worldY -> 0) naturally lose ambient/bounce
    * light, while upward-facing tile faces remain completely crisp and bright.
    */
-  private applyTableGroundAO<T extends THREE.MeshStandardMaterial>(mat: T): T {
+  private applyTableGroundAO<T extends THREE.MeshStandardMaterial>(
+    mat: T,
+    crispMipBias = false
+  ): T {
     const aoUniform = this.tableGroundAOUniform;
-    mat.customProgramCacheKey = () => 'mahjong-table-ground-ao-v2';
+    mat.customProgramCacheKey = () =>
+      crispMipBias ? 'mahjong-table-ground-ao-crisp-v2' : 'mahjong-table-ground-ao-v2';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTableGroundAO = aoUniform;
       shader.vertexShader = shader.vertexShader
@@ -975,6 +1048,18 @@ if ( uTableGroundAO > 0.001 ) {
   #endif
 }`
         );
+      if (crispMipBias) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `#ifdef USE_MAP
+	vec4 sampledDiffuseColor = texture2D( map, vMapUv, -0.55 );
+	#ifdef DECODE_VIDEO_TEXTURE
+		sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
+	#endif
+	diffuseColor *= sampledDiffuseColor;
+#endif`
+        );
+      }
     };
     return mat;
   }
@@ -1791,25 +1876,22 @@ if ( uTableGroundAO > 0.001 ) {
     tileTheme: TileThemeId,
     highlighted: boolean,
     selected: boolean,
-    isLocalHand = false
-  ): THREE.MeshStandardMaterial {
-    const key = `${tileTheme}_${kind}_${highlighted ? 1 : 0}_${selected ? 1 : 0}_${isLocalHand ? 1 : 0}`;
+    _isLocalHand = false
+  ): THREE.MeshBasicMaterial {
+    const key = `${tileTheme}_${kind}_${highlighted ? 1 : 0}_${selected ? 1 : 0}`;
     let mat = this.faceMatCache.get(key);
     if (!mat) {
-      mat = new THREE.MeshStandardMaterial({
-        color: isLocalHand ? new THREE.Color(0xeae5dc) : new THREE.Color(0xffffff),
-        map: getTileFaceTexture(kind, tileTheme),
-        normalMap: getTileNormalTexture(kind, tileTheme),
-        normalScale: new THREE.Vector2(0.95, 0.95),
-        roughness: isLocalHand ? 0.46 : 0.38,
-        metalness: 0.01,
-        emissive: selected
-          ? new THREE.Color(0x4a2c00)
-          : highlighted
-            ? new THREE.Color(0x0369a1)
-            : new THREE.Color(0x000000),
-        emissiveIntensity: selected ? 0.28 : highlighted ? 0.34 : 0,
-      });
+      // Unlit MeshBasicMaterial renders the original tile artwork faithfully with zero specular glare or light washout
+      mat = this.applyCrispTileTextureSampling(
+        new THREE.MeshBasicMaterial({
+          color: selected
+            ? new THREE.Color(0xffe9b0)
+            : highlighted
+              ? new THREE.Color(0xbce7ff)
+              : new THREE.Color(0xffffff),
+          map: getTileFaceTexture(kind, tileTheme),
+        })
+      );
       this.faceMatCache.set(key, mat);
     }
     return mat;
@@ -1827,7 +1909,8 @@ if ( uTableGroundAO > 0.001 ) {
           normalScale: new THREE.Vector2(0.14, 0.14),
           roughness: 0.3,
           metalness: 0.02,
-        })
+        }),
+        true
       );
       this.backArtMatCache.set(tileTheme, mat);
     }
@@ -1906,7 +1989,7 @@ if ( uTableGroundAO > 0.001 ) {
       );
       faceMesh.name = 'face';
       faceMesh.position.z = TILE_D / 2 + 0.004;
-      faceMesh.receiveShadow = true;
+      faceMesh.receiveShadow = false;
       enableAOLayer(faceMesh);
       group.add(faceMesh);
     }
@@ -2877,36 +2960,35 @@ if ( uTableGroundAO > 0.001 ) {
         if (isPendingDrop && shadowMesh) {
           const vfx = createDiscardVfxForTheme(seatStyle.tileTheme, x, z);
           if (now - this.pendingDropStartTime < vfx.duration) {
-            const activeDropMats: THREE.MeshStandardMaterial[] = [];
+            const activeDropMats: THREE.Material[] = [];
             const restorePairs: Array<{ mesh: THREE.Mesh; originalMat: THREE.Material; part: string }> = [];
             for (const child of tileObj.children) {
-              if (!(child instanceof THREE.Mesh) || !(child.material instanceof THREE.MeshStandardMaterial)) {
+              if (!(child instanceof THREE.Mesh)) {
                 continue;
               }
               const orig = child.material;
-              let dropMat: THREE.MeshStandardMaterial | null = null;
-              if (child.name === 'ivory') {
-                this.dropIvoryMat.color.copy(orig.color);
-                this.dropIvoryMat.emissive.copy(orig.emissive);
-                this.dropIvoryMat.emissiveIntensity = orig.emissiveIntensity;
-                this.dropIvoryMat.opacity = 0;
-                dropMat = this.dropIvoryMat;
-              } else if (child.name === 'back') {
-                this.dropBackMat.color.copy(orig.color);
-                this.dropBackMat.opacity = 0;
-                dropMat = this.dropBackMat;
-              } else if (child.name === 'face') {
+              let dropMat: THREE.Material | null = null;
+              if (child.name === 'face' && orig instanceof THREE.MeshBasicMaterial) {
                 this.dropFaceMat.color.copy(orig.color);
                 this.dropFaceMat.map = orig.map;
-                this.dropFaceMat.normalMap = orig.normalMap;
-                this.dropFaceMat.emissive.copy(orig.emissive);
-                this.dropFaceMat.emissiveIntensity = orig.emissiveIntensity;
                 this.dropFaceMat.opacity = 0;
                 dropMat = this.dropFaceMat;
-              } else if (child.name === 'backArt') {
-                this.dropBackArtMat.map = orig.map;
-                this.dropBackArtMat.opacity = 0;
-                dropMat = this.dropBackArtMat;
+              } else if (orig instanceof THREE.MeshStandardMaterial) {
+                if (child.name === 'ivory') {
+                  this.dropIvoryMat.color.copy(orig.color);
+                  this.dropIvoryMat.emissive.copy(orig.emissive);
+                  this.dropIvoryMat.emissiveIntensity = orig.emissiveIntensity;
+                  this.dropIvoryMat.opacity = 0;
+                  dropMat = this.dropIvoryMat;
+                } else if (child.name === 'back') {
+                  this.dropBackMat.color.copy(orig.color);
+                  this.dropBackMat.opacity = 0;
+                  dropMat = this.dropBackMat;
+                } else if (child.name === 'backArt') {
+                  this.dropBackArtMat.map = orig.map;
+                  this.dropBackArtMat.opacity = 0;
+                  dropMat = this.dropBackArtMat;
+                }
               }
               if (dropMat) {
                 child.material = dropMat;

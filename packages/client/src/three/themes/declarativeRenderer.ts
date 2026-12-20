@@ -584,14 +584,21 @@ export function createDeclarativeThemeRenderer(
     drawThemedBase(ctx, true, surface.faceGradient, surface.borderColor);
     if (surface.bumpStrength <= 0.01) return;
 
+    const cw = ctx.canvas.width;
+    const ch = ctx.canvas.height;
     const scratch = document.createElement('canvas');
-    scratch.width = W;
-    scratch.height = H;
+    scratch.width = cw;
+    scratch.height = ch;
     const sctx = scratch.getContext('2d')!;
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    if (cw !== W || ch !== H) {
+      sctx.scale(cw / W, ch / H);
+    }
     renderColorFace(sctx, kind);
 
-    const srcData = sctx.getImageData(0, 0, W, H);
-    const dstData = ctx.getImageData(0, 0, W, H);
+    const srcData = sctx.getImageData(0, 0, cw, ch);
+    const dstData = ctx.getImageData(0, 0, cw, ch);
     const src = srcData.data;
     const dst = dstData.data;
     const [br, bg, bb] = baseRgb;

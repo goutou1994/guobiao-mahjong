@@ -20,6 +20,11 @@ import { tileThemeManager } from './themes/themeManager';
 
 const W = 512;
 const H = 680;
+/** Power-of-two GPU texture size avoids NPOT odd-height mipmap phase shifts (680->340->170->85->42) */
+const TEX_W = 512;
+const TEX_H = 1024;
+const NORMAL_W = 512;
+const NORMAL_H = 512;
 
 const MAX_CACHED_GPU_THEMES = 6;
 const faceTextureCache = new Map<string, THREE.CanvasTexture>();
@@ -193,7 +198,7 @@ function drawIvorySurface(ctx: CanvasRenderingContext2D, bumpMode: boolean): voi
   ctx.restore();
 }
 
-/** Draws engraved text with recessed top-left carving shadow and warm bottom-right rim light */
+/** Draws crisp engraved text with tight top-left recessed depth and subtle ivory rim catch-light */
 function drawEngravedText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -215,22 +220,22 @@ function drawEngravedText(
     return;
   }
 
-  // Soft ivory bottom-right catch light
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
-  ctx.fillText(text, x + 3, y + 4);
+  // Tight ivory bottom-right catch light (kept close so mipmaps never produce double-edge ghosting)
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.fillText(text, x + 1.6, y + 2.0);
 
-  // Subtle carved recessed inner depth
-  ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
-  ctx.shadowBlur = 4;
-  ctx.shadowOffsetX = -1.5;
-  ctx.shadowOffsetY = -1.5;
+  // Crisp recessed top-left carving micro-bevel (zero blur halo)
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.fillText(text, x - 1.0, y - 1.0);
+
+  // High-contrast primary glyph fill
   ctx.fillStyle = fillStyle;
   ctx.fillText(text, x, y);
 
-  // Delicate crisp outline
-  ctx.shadowColor = 'transparent';
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
+  // Hairline contour for crisp silhouette at small 3D distances
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
   ctx.strokeText(text, x, y);
   ctx.restore();
 }
@@ -243,11 +248,13 @@ function drawCornerIndex(
 ): void {
   if (bumpMode) return;
   ctx.save();
-  ctx.font = '800 48px "PingFang SC", "Microsoft YaHei", sans-serif';
-  ctx.fillStyle = color;
+  ctx.font = '800 50px "PingFang SC", "Microsoft YaHei", sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.globalAlpha = 0.85;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.fillText(label, 43.2, 37.5);
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.96;
   ctx.fillText(label, 42, 36);
   ctx.restore();
 }
@@ -311,9 +318,9 @@ function drawOrnateDot(
     return;
   }
 
-  // Carved rim highlight
+  // Tight carved rim highlight
   ctx.beginPath();
-  ctx.arc(cx + 2, cy + 3, r + 2, 0, Math.PI * 2);
+  ctx.arc(cx + 1.2, cy + 1.6, r + 1.0, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
   ctx.fill();
 
@@ -325,6 +332,9 @@ function drawOrnateDot(
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = grad;
   ctx.fill();
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.18)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
 
   // White engraved inner ring
   ctx.beginPath();
@@ -494,8 +504,8 @@ function drawCarvedBamboo(
     return;
   }
 
-  // Carved rim glow
-  roundedRectPath(ctx, -w / 2 + 2, -h / 2 + 3, w, h, w * 0.45);
+  // Tight carved rim glow
+  roundedRectPath(ctx, -w / 2 + 1.2, -h / 2 + 1.8, w, h, w * 0.45);
   ctx.fillStyle = 'rgba(255,255,255,0.7)';
   ctx.fill();
 
@@ -896,12 +906,19 @@ function renderTileCanvas(
   kind: TileKind,
   bumpMode = false,
   themeId: TileThemeId = 'classic',
-  explicitRenderer?: ThemedTileRenderer | null
+  explicitRenderer?: ThemedTileRenderer | null,
+  outW = W,
+  outH = H
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = outW;
+  canvas.height = outH;
   const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  if (outW !== W || outH !== H) {
+    ctx.scale(outW / W, outH / H);
+  }
 
   const custom =
     explicitRenderer !== undefined ? explicitRenderer : tileThemeManager.getRendererIfReady(themeId);
@@ -940,7 +957,7 @@ export function getTileFaceTexture(
   const existing = faceTextureCache.get(key);
   if (existing) return existing;
 
-  const canvas = renderTileCanvas(kind, false, effectiveId, renderer);
+  const canvas = renderTileCanvas(kind, false, effectiveId, renderer, TEX_W, TEX_H);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 16;
@@ -962,15 +979,18 @@ export function getTileNormalTexture(
   const existing = normalTextureCache.get(key);
   if (existing) return existing;
 
-  const hiHeight = renderTileCanvas(kind, true, effectiveId, renderer);
+  const hiHeight = renderTileCanvas(kind, true, effectiveId, renderer, NORMAL_W, NORMAL_H);
   const smoothed = document.createElement('canvas');
-  smoothed.width = 256;
-  smoothed.height = 340;
+  smoothed.width = NORMAL_W;
+  smoothed.height = NORMAL_H;
   const sctx = smoothed.getContext('2d')!;
-  sctx.filter = 'blur(1.2px)';
-  sctx.drawImage(hiHeight, 0, 0, 256, 340);
+  sctx.imageSmoothingEnabled = true;
+  sctx.imageSmoothingQuality = 'high';
+  // Subtle micro-bevel softening (0.45px at 512x512) preserves crisp glyph silhouettes without blurry halos
+  sctx.filter = 'blur(0.45px)';
+  sctx.drawImage(hiHeight, 0, 0, NORMAL_W, NORMAL_H);
 
-  const normalTex = heightCanvasToNormalTexture(smoothed, 2.4);
+  const normalTex = heightCanvasToNormalTexture(smoothed, 1.65);
   normalTextureCache.set(key, normalTex);
   return normalTex;
 }
@@ -985,9 +1005,12 @@ export function getTileBackTexture(themeId: TileThemeId): THREE.CanvasTexture | 
   if (existing) return existing;
 
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = TEX_W;
+  canvas.height = TEX_H;
   const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.scale(TEX_W / W, TEX_H / H);
   renderer.renderBack(ctx);
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -1011,9 +1034,11 @@ export function getTileFaceDataUrl(
   if (existing) return existing;
   const hi = renderTileCanvas(kind, false, effectiveId, renderer);
   const mini = document.createElement('canvas');
-  mini.width = 160;
-  mini.height = 212;
+  mini.width = 200;
+  mini.height = 266;
   const mctx = mini.getContext('2d')!;
+  mctx.imageSmoothingEnabled = true;
+  mctx.imageSmoothingQuality = 'high';
   mctx.drawImage(hi, 0, 0, mini.width, mini.height);
   const url = mini.toDataURL('image/png');
   dataUrlCache.set(key, url);
@@ -1139,9 +1164,8 @@ export function prewarmTileThemeTextures(themeId: TileThemeId = 'classic'): void
     while (nextKind < 42) {
       const k = nextKind++ as TileKind;
       const key = `${themeId}_${k}`;
-      if (!faceTextureCache.has(key) || !normalTextureCache.has(key)) {
+      if (!faceTextureCache.has(key)) {
         getTileFaceTexture(k, themeId);
-        getTileNormalTexture(k, themeId);
         break;
       }
     }

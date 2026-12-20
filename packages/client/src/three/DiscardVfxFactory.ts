@@ -9,7 +9,7 @@ export interface DiscardVfxInstance {
   update: (
     rawT: number,
     tileObj: THREE.Group,
-    clonedMats: THREE.MeshStandardMaterial[],
+    clonedMats: THREE.Material[],
     baseScale: number,
     targetY: number,
     targetZ: number,
@@ -93,7 +93,7 @@ function getDirtClodGeometry(): THREE.DodecahedronGeometry {
   return dirtClodGeoCache;
 }
 
-function setTileOpacity(mats: THREE.MeshStandardMaterial[], opacity: number): void {
+function setTileOpacity(mats: THREE.Material[], opacity: number): void {
   const v = Math.max(0, Math.min(1, opacity));
   for (const m of mats) m.opacity = v;
 }
