@@ -10,6 +10,7 @@ import {
 import { tileKindToZh } from '@mahjong/shared';
 import { useGameStore } from '../store/gameStore';
 import { useHandAnalysis, useStrategyRecommendations } from '../hooks/useHandAnalysis';
+import { useViewportLayout } from '../hooks/useViewportLayout';
 import { TileMini } from './TileMini';
 
 const routeTagStyle = (tag: '最快听牌' | '稳达8番' | '高番路线') => {
@@ -27,6 +28,7 @@ export const LiveAnalysisPanel: React.FC = () => {
   const hoveredTileKind = useGameStore((s) => s.hoveredTileKind);
 
   const { analysis } = useHandAnalysis();
+  const layout = useViewportLayout();
   const recommenderEnabled = Boolean(
     gameState &&
       gameState.phase !== 'lobby' &&
@@ -43,11 +45,32 @@ export const LiveAnalysisPanel: React.FC = () => {
     return (
       <button
         onClick={() => setShowLivePanel(true)}
-        className="fixed right-1.5 sm:right-3 top-12 sm:top-[54px] z-20 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl ms-btn-navy text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5"
+        style={{
+          right: `max(${layout.edgeInsetPx}px, env(safe-area-inset-right))`,
+          top: layout.isDesktop
+            ? '54px'
+            : `max(${layout.topBadgeTopPx}px, calc(env(safe-area-inset-top) + ${Math.max(26, layout.topBadgeTopPx - 8)}px))`,
+        }}
+        className={`fixed z-20 rounded-xl ms-btn-navy font-bold flex items-center ${
+          layout.isDesktop
+            ? 'px-3 py-2 text-xs gap-1.5'
+            : layout.isCompactLandscape
+              ? 'px-2 py-1 text-[10px] gap-1'
+              : 'px-2.5 py-1.5 text-[11px] gap-1'
+        }`}
       >
-        <Sparkles className="w-3.5 h-3.5 text-[#f2cb74]" />
-        <span className="hidden sm:inline">实时番数 ({analysis.confirmedFanTotal}番)</span>
-        <span className="sm:hidden">{analysis.confirmedFanTotal}番</span>
+        <Sparkles
+          className={
+            layout.isCompactLandscape
+              ? 'w-3 h-3 text-[#f2cb74]'
+              : 'w-3.5 h-3.5 text-[#f2cb74]'
+          }
+        />
+        {layout.isDesktop ? (
+          <span>实时番数 ({analysis.confirmedFanTotal}番)</span>
+        ) : (
+          <span>{analysis.confirmedFanTotal}番</span>
+        )}
       </button>
     );
   }
@@ -74,7 +97,15 @@ export const LiveAnalysisPanel: React.FC = () => {
         className="fixed inset-0 z-30 bg-black/30 lg:hidden"
         onClick={() => setShowLivePanel(false)}
       />
-      <div className="fixed right-1.5 sm:right-3 top-12 sm:top-[54px] z-30 lg:z-20 w-[min(17.5rem,calc(100vw-0.75rem))] lg:w-64 max-h-[calc(100dvh-4.5rem)] lg:max-h-[calc(100dvh-18.5rem)] flex flex-col rounded-2xl ms-panel-soft overflow-hidden text-[#f4ecda]">
+      <div
+        style={{
+          right: `max(${layout.edgeInsetPx}px, env(safe-area-inset-right))`,
+          top: layout.isDesktop
+            ? '54px'
+            : `max(${layout.topBadgeTopPx}px, calc(env(safe-area-inset-top) + ${Math.max(26, layout.topBadgeTopPx - 8)}px))`,
+        }}
+        className="fixed z-30 lg:z-20 w-[min(17.5rem,calc(100vw-0.75rem))] lg:w-64 max-h-[calc(100dvh-3.5rem)] lg:max-h-[calc(100dvh-18.5rem)] flex flex-col rounded-2xl ms-panel-soft overflow-hidden text-[#f4ecda]"
+      >
       {/* Header */}
       <div className="px-3 py-2 ms-header flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1.5">

@@ -87,8 +87,8 @@ function parseCliAndEnvConfig(): {
     const n = Math.floor(Number(raw));
     return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
   };
-  if (turnTimeoutRaw !== undefined) roomConfig.turnTimeoutSec = parseCliInt(turnTimeoutRaw, 0, 300, 30);
-  if (claimTimeoutRaw !== undefined) roomConfig.claimTimeoutSec = parseCliInt(claimTimeoutRaw, 0, 120, 15);
+  if (turnTimeoutRaw !== undefined) roomConfig.turnTimeoutSec = parseCliInt(turnTimeoutRaw, 0, 300, 0);
+  if (claimTimeoutRaw !== undefined) roomConfig.claimTimeoutSec = parseCliInt(claimTimeoutRaw, 0, 120, 30);
   if (offlineGraceRaw !== undefined) roomConfig.offlineGraceSec = parseCliInt(offlineGraceRaw, 5, 180, 20);
   if (scoringRaw === 'mcr' || scoringRaw === 'simple') roomConfig.scoringMode = scoringRaw as ScoringMode;
   if (matchLengthRaw === 'single' || matchLengthRaw === 'round' || matchLengthRaw === 'full') {
@@ -995,7 +995,7 @@ httpServer.listen(port, host, () => {
     }
   }
   console.log(
-    `  默认配置: 8番起和(花牌不计起和) | 花牌:${engine.config.enableFlowers ? '开' : '关'} | 计分:${engine.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} | 出牌:${engine.config.turnTimeoutSec || '不限时'}s | 响应:${engine.config.claimTimeoutSec || '不限时'}s${gmMode ? ' | [GM 调试模式已开启]' : ''}`
+    `  默认配置: 8番起和(花牌不计起和) | 花牌:${engine.config.enableFlowers ? '开' : '关'} | 计分:${engine.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} | 出牌:${engine.config.turnTimeoutSec ? `${engine.config.turnTimeoutSec}s` : '不限时'} | 响应:${engine.config.claimTimeoutSec ? `${engine.config.claimTimeoutSec}s` : '不限时'}${gmMode ? ' | [GM 调试模式已开启]' : ''}`
   );
   console.log('======================================================\n');
 });

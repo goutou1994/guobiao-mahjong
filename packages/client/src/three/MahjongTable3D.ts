@@ -38,6 +38,13 @@ import {
   getWoodTextures,
 } from './tableTextures';
 import type { AOQuality, CameraPreset, HandTileScreenPos, TableTheme } from '../store/gameStore';
+import {
+  BASE_HAND_BASE_Y,
+  BASE_HAND_SCALE,
+  BASE_HAND_Z,
+  computeFullHandHalfSpan,
+  computeResponsiveLayout,
+} from '../utils/responsiveLayout';
 
 const TILE_W = 0.74;
 const TILE_H = 0.98;
@@ -544,6 +551,10 @@ export class MahjongTable3D {
   private adaptiveCamPos = new THREE.Vector3().copy(CAMERA_TARGETS.standard.pos);
   private adaptiveCamLook = new THREE.Vector3().copy(CAMERA_TARGETS.standard.look);
   private adaptiveTargetFov = 42;
+  private adaptiveHandScale = BASE_HAND_SCALE;
+  private adaptiveHandZ = BASE_HAND_Z;
+  private adaptiveHandBaseY = BASE_HAND_BASE_Y;
+  private appliedHandScale = BASE_HAND_SCALE;
   private resizeObserver: ResizeObserver | null = null;
   private pendingDropTileId: number | null = null;
   private pendingDropStartTime = 0;
@@ -1970,10 +1981,18 @@ if ( uTableGroundAO > 0.001 ) {
   public setCameraPreset(preset: CameraPreset): void {
     this.cameraPreset = preset;
     this.updateAdaptiveCameraTarget(false);
+    if (
+      this.currentState &&
+      !this.openingCeremony &&
+      !this.activeDrop &&
+      Math.abs(this.adaptiveHandScale - this.appliedHandScale) > 0.008
+    ) {
+      this.rebuildDynamicMeshes();
+    }
   }
 
   /**
-   * Dynamically adapts camera FOV, distance, and lookAt framing for any screen aspect ratio
+   * Dynamically adapts camera FOV, distance, lookAt framing, and local hand scale for any screen aspect ratio
    * (desktop 16:9, tablets 4:3, portrait phones ~9:19.5, short landscape phones ~20:9)
    * so all 14 local hand tiles, melds, and the full discard table remain visible and tap-friendly.
    */
@@ -1982,29 +2001,35 @@ if ( uTableGroundAO > 0.001 ) {
     const h = Math.max(1, this.container.clientHeight);
     const aspect = w / h;
     const base = CAMERA_TARGETS[this.cameraPreset];
+    const layout = computeResponsiveLayout(w, h, this.cameraPreset);
+
+    this.adaptiveHandScale = layout.handScale;
+    this.adaptiveHandZ = layout.handZ;
+    this.adaptiveHandBaseY = layout.handBaseY;
 
     let targetFov = 42;
     let distScale = 1.0;
     const lookOffset = new THREE.Vector3(0, 0, 0);
 
-    // Ensure full local hand (14 tiles + drawn gap + meld shift margin) fits horizontally on narrower viewports
+    // Ensure full local hand (14 tiles + drawn gap + meld shift margin) fits horizontally on every viewport
+    const handHalfSpan = computeFullHandHalfSpan(this.adaptiveHandScale);
     const targetHalfW =
       this.cameraPreset === 'overhead'
         ? 8.55
         : this.cameraPreset === 'closeup'
-          ? 6.55
+          ? Math.max(6.55, handHalfSpan * 1.06)
           : aspect < 0.85
-            ? 6.55
-            : 7.55;
+            ? handHalfSpan * 1.08
+            : Math.max(7.55, handHalfSpan * 1.14);
 
     const viewVec = base.look.clone().sub(base.pos);
     const viewLen = viewVec.length();
     const viewDir = viewVec.clone().divideScalar(viewLen);
-    // Reference point at local hand center (z=6.95, y=0.82) for standard/closeup, or table center for overhead
+    // Reference point at local hand center for standard/closeup, or table center for overhead
     const refPoint =
       this.cameraPreset === 'overhead'
         ? new THREE.Vector3(0, 0.2, 0.35)
-        : new THREE.Vector3(0, 0.82, 6.95);
+        : new THREE.Vector3(0, this.adaptiveHandBaseY, this.adaptiveHandZ);
     const baseRefDepth = Math.max(4, refPoint.clone().sub(base.pos).dot(viewDir));
 
     if (aspect < 1.55) {
@@ -2024,12 +2049,22 @@ if ( uTableGroundAO > 0.001 ) {
         const portraitT = Math.min(1, (0.95 - aspect) / 0.5);
         lookOffset.z = this.cameraPreset === 'overhead' ? 0.3 * portraitT : -0.75 * portraitT;
       }
-    } else if (h < 540) {
-      // Short mobile landscape (e.g. 844x390): give slight vertical breathing room for top toolbar & opponent hand
-      const shortT = Math.min(1, Math.max(0, (540 - h) / 180));
-      targetFov = 42 + shortT * 4.5;
-      distScale = 1 + shortT * 0.08;
-      lookOffset.z = this.cameraPreset === 'overhead' ? 0 : -0.25 * shortT;
+    } else if (!layout.isDesktop) {
+      // Short mobile landscape (e.g. 844x390, 932x430, 667x375): keep camera close so enlarged hand tiles
+      // fill ~70-84% width with comfortable touch targets while compact nameplates clear the top wall.
+      const shortT = Math.min(1, Math.max(0, (620 - h) / 260));
+      targetFov = 42 + shortT * 1.5;
+      distScale = 1.0;
+      lookOffset.z = 0;
+
+      // Guarantee full 14-tile hand never clips horizontally even on tighter 16:9 landscape phones
+      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(targetFov / 2));
+      const minHalfW =
+        this.cameraPreset === 'overhead' ? 8.55 : handHalfSpan * 1.18;
+      const requiredDepth = minHalfW / Math.max(0.08, tanHalfFov * aspect);
+      if (requiredDepth > baseRefDepth) {
+        distScale = 1 + (requiredDepth - baseRefDepth) / viewLen;
+      }
     }
 
     this.adaptiveTargetFov = targetFov;
@@ -3470,7 +3505,8 @@ if ( uTableGroundAO > 0.001 ) {
     }
     const ordered = drawn ? [...regular, drawn] : regular;
 
-    const hScale = 1.04;
+    const hScale = this.adaptiveHandScale;
+    this.appliedHandScale = hScale;
     const spacing = TILE_W * hScale * 1.03;
     const halfTileW = (TILE_W * hScale) / 2;
     const gap = drawn ? 0.34 : 0;
@@ -3480,12 +3516,13 @@ if ( uTableGroundAO > 0.001 ) {
       const defaultRightEdge = totalW / 2 + halfTileW;
       const maxRightEdge = meldsLeftEdge - 0.48;
       if (defaultRightEdge > maxRightEdge) {
-        centerOffsetX = Math.max(-6.15 + totalW / 2 + halfTileW, maxRightEdge - defaultRightEdge);
+        const minLeftEdge = Math.min(-6.15, -(defaultRightEdge + 0.2));
+        centerOffsetX = Math.max(minLeftEdge + defaultRightEdge, maxRightEdge - defaultRightEdge);
       }
     }
     const startX = -totalW / 2 + centerOffsetX;
-    const baseY = 0.82;
-    const handZ = 6.95;
+    const baseY = this.adaptiveHandBaseY;
+    const handZ = this.adaptiveHandZ;
 
     const refs: Array<{ obj: THREE.Group }> = [];
     ordered.forEach((tile, idx) => {
@@ -3911,6 +3948,15 @@ if ( uTableGroundAO > 0.001 ) {
     this.renderer.setSize(w, h);
     this.resizeAOPipeline(w, h);
     this.aoDirty = true;
+    if (
+      this.currentState &&
+      !this.openingCeremony &&
+      !this.activeDrop &&
+      Math.abs(this.adaptiveHandScale - this.appliedHandScale) > 0.01
+    ) {
+      this.rebuildDynamicMeshes();
+    }
+    this.broadcastHandScreenPositions();
   };
 
   // ===================== Render Loop =====================
@@ -4134,7 +4180,7 @@ if ( uTableGroundAO > 0.001 ) {
 
     for (const item of this.handItems) {
       item.obj.getWorldPosition(v);
-      v.y += TILE_H * 0.72;
+      v.y += TILE_H * this.adaptiveHandScale * 0.692;
       v.project(this.camera);
       out.push({
         tileId: item.meta.tileId!,

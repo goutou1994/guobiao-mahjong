@@ -222,9 +222,9 @@ function printServerSummary(paths, watchdog, runtime, heading) {
       console.log(
         `  房间默认: 花牌:${c.enableFlowers ? '开' : '关'} | 计分:${
           c.scoringMode === 'mcr' ? '国标标准' : '普通包铳'
-        } | 出牌:${c.turnTimeoutSec || '不限时'}s | 响应:${c.claimTimeoutSec || '不限时'}s${
-          runtime.gmMode ? ' | [GM模式]' : ''
-        }`
+        } | 出牌:${c.turnTimeoutSec ? `${c.turnTimeoutSec}s` : '不限时'} | 响应:${
+          c.claimTimeoutSec ? `${c.claimTimeoutSec}s` : '不限时'
+        }${runtime.gmMode ? ' | [GM模式]' : ''}`
       );
     }
   }
