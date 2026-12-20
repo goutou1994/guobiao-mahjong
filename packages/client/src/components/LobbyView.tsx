@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Bot,
   Camera,
@@ -6,6 +6,7 @@ import {
   Copy,
   Crown,
   Download,
+  Library,
   Link2,
   Maximize2,
   Minimize2,
@@ -17,17 +18,21 @@ import {
   Sparkles,
   Trash2,
   Users,
+  Wand2,
   Wifi,
   WifiOff,
   Wrench,
 } from 'lucide-react';
-import { WIND_NAMES, type MatchLength, type ScoringMode } from '@mahjong/shared';
+import { WIND_NAMES, type MatchLength, type ScoringMode, type ThemeCatalogItem } from '@mahjong/shared';
 import { CLASSIC_BACK_PRESETS, useGameStore } from '../store/gameStore';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { usePwaInstall } from '../hooks/usePwaInstall';
-import { TILE_THEMES, TILE_THEME_MAP } from '../three/themes/tileThemeTypes';
+import { tileThemeManager } from '../three/themes/themeManager';
 import { processAvatarFile } from '../utils/avatarUpload';
 import { TileMini } from './TileMini';
+
+const subscribeThemes = (cb: () => void) => tileThemeManager.subscribe(cb);
+const getThemeVersion = () => tileThemeManager.getVersion();
 
 export const LobbyView: React.FC = () => {
   const gameState = useGameStore((s) => s.gameState);
@@ -41,6 +46,8 @@ export const LobbyView: React.FC = () => {
   const setPlayerAvatar = useGameStore((s) => s.setPlayerAvatar);
   const tileTheme = useGameStore((s) => s.tileTheme);
   const setTileTheme = useGameStore((s) => s.setTileTheme);
+  const recentTileThemes = useGameStore((s) => s.recentTileThemes);
+  const openThemeLibrary = useGameStore((s) => s.openThemeLibrary);
   const customBackColor = useGameStore((s) => s.customBackColor);
   const setCustomBackColor = useGameStore((s) => s.setCustomBackColor);
   const joinRoom = useGameStore((s) => s.joinRoom);
@@ -62,6 +69,32 @@ export const LobbyView: React.FC = () => {
   );
   const [offlineNameInput, setOfflineNameInput] = useState(playerName || '单机雀士');
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  const themeVersion = useSyncExternalStore(subscribeThemes, getThemeVersion, getThemeVersion);
+  const themeCatalog = useMemo(() => {
+    void themeVersion;
+    return tileThemeManager.getCatalog();
+  }, [themeVersion]);
+
+  const quickThemes = useMemo(() => {
+    const byId = new Map<string, ThemeCatalogItem>(themeCatalog.map((t) => [t.id, t]));
+    const picked: ThemeCatalogItem[] = [];
+    const pushIf = (id: string) => {
+      const item = byId.get(id);
+      if (item && !picked.some((x) => x.id === item.id)) picked.push(item);
+    };
+    pushIf('classic');
+    if (tileTheme !== 'classic') pushIf(tileTheme);
+    for (const id of recentTileThemes) {
+      if (picked.length >= 5) break;
+      pushIf(id);
+    }
+    for (const item of themeCatalog) {
+      if (picked.length >= 5) break;
+      pushIf(item.id);
+    }
+    return picked;
+  }, [themeCatalog, tileTheme, recentTileThemes]);
 
   const currentMeName =
     gameState && gameState.mySeat !== null ? gameState.players[gameState.mySeat]?.name : undefined;
@@ -160,7 +193,7 @@ export const LobbyView: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-20 overflow-y-auto overscroll-contain bg-[#040a18]/72 backdrop-blur-sm pt-14 pb-4 px-2.5 sm:px-4 sm:py-16">
+    <div className="fixed inset-0 z-20 overflow-y-auto overscroll-contain bg-[#040a18]/72 backdrop-blur-sm pt-[54px] pb-3 px-2.5 sm:pt-[58px] sm:pb-4 sm:px-4">
       <div className="min-h-full flex items-start sm:items-center justify-center">
       <input
         ref={fileInputRef}
@@ -178,21 +211,21 @@ export const LobbyView: React.FC = () => {
         <span className="pointer-events-none absolute bottom-2 right-2 w-4 h-4 border-b-2 border-r-2 border-[#e5c176]/80 rounded-br-sm" />
 
         {/* Header */}
-        <div className="px-4 py-3 sm:px-6 sm:py-4 ms-header flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
+        <div className="px-4 py-2 sm:px-5 sm:py-2.5 ms-header flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold bg-[#d9a84e]/20 text-[#fae09e] border border-[#e5c176]/55 tracking-wider">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#d9a84e]/20 text-[#fae09e] border border-[#e5c176]/55 tracking-wider">
                 ◆ MCR 81番 ◆
               </span>
               <h1
-                className="text-lg sm:text-2xl font-black tracking-wider ms-title-gold"
+                className="text-base sm:text-lg font-black tracking-wider ms-title-gold"
                 style={{ fontFamily: '"KaiTi", "STKaiti", "Songti SC", "Microsoft YaHei", serif' }}
               >
                 中国国标麻将 · 御蓝雅集
               </h1>
             </div>
-            <p className="text-[11px] sm:text-xs text-[#9cb7de] mt-0.5">
-              8 番起和（花牌不计起和）· 完整 81 番实时算番 · 5 套全量定制麻将风格
+            <p className="text-[10px] sm:text-[11px] text-[#9cb7de]">
+              8 番起和（花牌不计起和）· 完整 81 番实时算番 · 可扩展麻将主题库与 AI 创作
             </p>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 text-xs flex-wrap">
@@ -268,17 +301,17 @@ export const LobbyView: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-3.5 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+        <div className="p-3 sm:p-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-3.5">
           {/* Left: Join, Seats, Tile Style & LAN Invite (7 cols) */}
-          <div className="lg:col-span-7 space-y-4">
+          <div className="lg:col-span-7 space-y-2.5">
             {/* Join / Avatar Profile Bar */}
             {mySeat === null ? (
-              <div className="p-3.5 rounded-xl ms-card flex flex-wrap items-center gap-3">
+              <div className="p-2.5 rounded-xl ms-card flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   title="上传自定义头像"
-                  className="relative w-12 h-12 rounded-xl overflow-hidden bg-[#0a162e] border-2 border-dashed border-[#e5c176]/70 hover:border-[#fae2a3] flex items-center justify-center shrink-0 group transition-colors"
+                  className="relative w-10 h-10 rounded-xl overflow-hidden bg-[#0a162e] border-2 border-dashed border-[#e5c176]/70 hover:border-[#fae2a3] flex items-center justify-center shrink-0 group transition-colors"
                 >
                   {playerAvatar ? (
                     <img src={playerAvatar} alt="头像" className="w-full h-full object-cover" />
@@ -306,13 +339,13 @@ export const LobbyView: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="px-3.5 py-2.5 rounded-xl ms-card-active flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+              <div className="px-3 py-2 rounded-xl ms-card-active flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     title="点击上传或更换头像"
-                    className="relative w-11 h-11 rounded-xl overflow-hidden bg-[#09152c] border-2 border-[#e5c176]/80 flex items-center justify-center group shrink-0 shadow-[0_0_12px_rgba(229,193,118,0.28)]"
+                    className="relative w-9 h-9 rounded-xl overflow-hidden bg-[#09152c] border-2 border-[#e5c176]/80 flex items-center justify-center group shrink-0 shadow-[0_0_12px_rgba(229,193,118,0.28)]"
                   >
                     {me?.avatar || playerAvatar ? (
                       <img
@@ -378,15 +411,15 @@ export const LobbyView: React.FC = () => {
 
             {/* 4 Seat Cards */}
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#f3dfb0]">
+              <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#f3dfb0]">
                   <Users className="w-4 h-4 text-[#e5c176]" />
                   <span>牌桌席位 ({seatedCount} / 4)</span>
                 </div>
                 {isHost && !offlineMode && seatedCount < 4 && (
                   <button
                     onClick={addBot}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ms-btn-navy text-xs font-bold"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg ms-btn-navy text-xs font-bold"
                   >
                     <Plus className="w-3.5 h-3.5 text-[#f0ce7e]" />
                     <span>添加 AI 雀士补位</span>
@@ -394,14 +427,14 @@ export const LobbyView: React.FC = () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {[0, 1, 2, 3].map((seatIdx) => {
                   const p = gameState.players[seatIdx];
                   const isMe = mySeat === seatIdx;
                   return (
                     <div
                       key={seatIdx}
-                      className={`p-3 rounded-xl transition-all flex items-center justify-between ${
+                      className={`p-2 rounded-xl transition-all flex items-center justify-between ${
                         p
                           ? isMe
                             ? 'ms-card-active'
@@ -409,9 +442,9 @@ export const LobbyView: React.FC = () => {
                           : 'bg-[#081329]/55 border border-dashed border-[#345082]/70'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
                         <div
-                          className={`relative w-10 h-10 rounded-xl overflow-hidden flex items-center justify-center font-bold text-sm shrink-0 border ${
+                          className={`relative w-9 h-9 rounded-lg overflow-hidden flex items-center justify-center font-bold text-xs shrink-0 border ${
                             p
                               ? p.isBot
                                 ? 'bg-gradient-to-br from-[#213a6e] to-[#0e1e40] text-[#9ec5ff] border-[#6b95d6]/55'
@@ -462,12 +495,12 @@ export const LobbyView: React.FC = () => {
                                     backgroundColor:
                                       p.tileTheme === 'classic'
                                         ? p.customBackColor
-                                        : (TILE_THEME_MAP.get(p.tileTheme)?.swatch ?? '#16805f'),
+                                        : (tileThemeManager.getThemeMeta(p.tileTheme)?.swatch ?? '#16805f'),
                                   }}
                                 />
                                 {p.tileTheme === 'classic'
                                   ? '原版'
-                                  : (TILE_THEME_MAP.get(p.tileTheme)?.shortName ?? '原版')}
+                                  : (tileThemeManager.getThemeMeta(p.tileTheme)?.shortName ?? '原版')}
                               </span>
                             )}
                           </div>
@@ -498,35 +531,52 @@ export const LobbyView: React.FC = () => {
               </div>
             </div>
 
-            {/* 5 Personal Tile Themes Selector + Classic Back Color Palette */}
-            <div className="p-3.5 rounded-xl ms-card space-y-2.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#f3d68f]">
-                  <Sparkles className="w-3.5 h-3.5 text-[#f5cf72]" />
-                  <span>我的麻将风格</span>
-                  <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-[#163160] border border-[#d4a955]/35 text-[#bcd4f5]">
-                    每人自选 · 全桌可见 · 不影响他人与 AI
-                  </span>
+            {/* Personal Tile Theme Library Quick Bar + Modal Trigger */}
+            <div className="p-2.5 rounded-xl ms-card space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#f3d68f] shrink-0">
+                    <Sparkles className="w-3.5 h-3.5 text-[#f5cf72]" />
+                    <span>我的麻将主题</span>
+                  </div>
+                  <div className="hidden sm:flex items-center gap-1">
+                    {tileTheme === 'classic' && (
+                      <div
+                        title={`当前原版牌背颜色：${customBackColor}`}
+                        className="w-5 h-7 rounded-[3px] border border-[#f5d58c]/65 shadow-md shrink-0"
+                        style={{
+                          background: `linear-gradient(145deg, ${customBackColor}, #081224 140%)`,
+                        }}
+                      />
+                    )}
+                    <TileMini kind={18} size="xs" />
+                    <TileMini kind={9} size="xs" />
+                    <TileMini kind={31} size="xs" />
+                    <TileMini kind={33} size="xs" />
+                  </div>
                 </div>
-                <div className="flex items-center gap-1">
-                  {tileTheme === 'classic' && (
-                    <div
-                      title={`当前原版牌背颜色：${customBackColor}`}
-                      className="w-6 h-8 rounded-[3px] border border-[#f5d58c]/65 shadow-md shrink-0"
-                      style={{
-                        background: `linear-gradient(145deg, ${customBackColor}, #081224 140%)`,
-                      }}
-                    />
-                  )}
-                  <TileMini kind={18} size="xs" />
-                  <TileMini kind={9} size="xs" />
-                  <TileMini kind={31} size="xs" />
-                  <TileMini kind={33} size="xs" />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openThemeLibrary('library')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#163160] hover:bg-[#1f4280] border border-[#d4a955]/50 text-[11px] font-bold text-[#fce4a6] transition-colors"
+                  >
+                    <Library className="w-3.5 h-3.5" />
+                    <span>主题库 ({themeCatalog.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openThemeLibrary('create')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg ms-btn-gold text-[11px] font-extrabold"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    <span>AI 创作</span>
+                  </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {TILE_THEMES.map((t) => {
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                {quickThemes.map((t) => {
                   const active = tileTheme === t.id;
                   const swatchBg =
                     t.id === 'classic'
@@ -537,14 +587,14 @@ export const LobbyView: React.FC = () => {
                       key={t.id}
                       type="button"
                       onClick={() => setTileTheme(t.id)}
-                      className={`px-2.5 py-2 rounded-xl border text-left transition-all flex items-center gap-2 ${
+                      className={`px-2 py-1.5 rounded-xl border text-left transition-all flex items-center gap-1.5 ${
                         active
                           ? 'bg-[#1c3b70] border-[#f2cb74] ring-1 ring-[#f2cb74]/50 text-[#fff8e6] shadow-[0_0_12px_rgba(242,203,116,0.2)]'
                           : 'bg-[#09162f]/80 border-[#2e4878] text-[#b4cbed] hover:border-[#d4a955]/60'
                       }`}
                     >
                       <span
-                        className="w-4 h-4 rounded-full shrink-0 border border-white/50 shadow-sm"
+                        className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/50 shadow-sm"
                         style={{ background: swatchBg }}
                       />
                       <span className="text-xs font-bold truncate">
@@ -556,7 +606,7 @@ export const LobbyView: React.FC = () => {
               </div>
 
               {tileTheme === 'classic' && (
-                <div className="pt-2.5 border-t border-[#d4a955]/20 flex flex-wrap items-center justify-between gap-2">
+                <div className="pt-2 border-t border-[#d4a955]/20 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[11px] text-[#d9c79e] font-semibold mr-1">
                       原版牌背颜色：
@@ -689,9 +739,9 @@ export const LobbyView: React.FC = () => {
           </div>
 
           {/* Right: Room Rules & Host Config (5 cols) */}
-          <div className="lg:col-span-5 flex flex-col justify-between p-4 rounded-xl ms-card space-y-3.5">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-bold text-[#f3d68f]">
+          <div className="lg:col-span-5 flex flex-col justify-between p-3 rounded-xl ms-card space-y-2">
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#f3d68f]">
                 <Settings2 className="w-4 h-4 text-[#f5cf72]" />
                 <span>对局规则设定 {!isHost && '（由房主设定）'}</span>
               </div>
@@ -700,10 +750,10 @@ export const LobbyView: React.FC = () => {
 
               {/* Scoring Mode */}
               <div>
-                <label className="block text-[11px] text-[#9cb7de] font-semibold mb-1.5">
+                <label className="block text-[11px] text-[#9cb7de] font-semibold mb-1">
                   计分模式
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-1.5">
                   {(
                     [
                       { id: 'mcr', label: '国标标准', sub: '底分8 · 三家付' },
@@ -714,7 +764,7 @@ export const LobbyView: React.FC = () => {
                       key={item.id}
                       disabled={!isHost}
                       onClick={() => updateConfig({ scoringMode: item.id })}
-                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                      className={`p-2 rounded-xl border text-left transition-all ${
                         cfg.scoringMode === item.id
                           ? 'bg-gradient-to-b from-[#23437a] to-[#152b54] border-[#f2cb74] text-[#fff6dc] shadow-[0_0_12px_rgba(242,203,116,0.18)]'
                           : 'bg-[#081329]/75 border-[#2c4675] text-[#8eaad4] hover:border-[#d4a955]/50'
@@ -729,7 +779,7 @@ export const LobbyView: React.FC = () => {
 
               {/* Match Length */}
               <div>
-                <label className="block text-[11px] text-[#9cb7de] font-semibold mb-1.5">
+                <label className="block text-[11px] text-[#9cb7de] font-semibold mb-1">
                   赛制局数
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
@@ -744,7 +794,7 @@ export const LobbyView: React.FC = () => {
                       key={m.id}
                       disabled={!isHost}
                       onClick={() => updateConfig({ matchLength: m.id })}
-                      className={`py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                      className={`py-1 rounded-lg border text-xs font-bold transition-colors ${
                         cfg.matchLength === m.id
                           ? 'bg-[#204078] border-[#f2cb74] text-[#fff4d4]'
                           : 'bg-[#081329]/75 border-[#2c4675] text-[#8eaad4]'
@@ -757,7 +807,7 @@ export const LobbyView: React.FC = () => {
               </div>
 
               {/* Toggles */}
-              <div className="space-y-2.5 pt-2 border-t border-[#d4a955]/20">
+              <div className="space-y-1.5 pt-1.5 border-t border-[#d4a955]/20">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-semibold text-[#f3e7ca]">
@@ -800,7 +850,7 @@ export const LobbyView: React.FC = () => {
               </div>
 
               {/* Timers */}
-              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#d4a955]/20">
+              <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-[#d4a955]/20">
                 <div>
                   <label className="block text-[11px] text-[#9cb7de] mb-1">出牌倒计时</label>
                   <select
@@ -841,12 +891,12 @@ export const LobbyView: React.FC = () => {
             </div>
 
             {/* Start button */}
-            <div className="pt-2 space-y-2">
+            <div className="pt-1.5 space-y-1.5">
               {isHost ? (
                 <button
                   disabled={seatedCount < 4}
                   onClick={startGame}
-                  className={`w-full py-3 rounded-xl font-black text-sm tracking-wider flex items-center justify-center gap-2 ${
+                  className={`w-full py-2.5 rounded-xl font-black text-sm tracking-wider flex items-center justify-center gap-2 ${
                     seatedCount === 4
                       ? 'ms-btn-gold'
                       : 'bg-[#122242] border border-[#2a406b] text-[#6d87b0] cursor-not-allowed'

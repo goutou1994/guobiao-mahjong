@@ -15,6 +15,7 @@ import type {
 } from '@mahjong/shared';
 import { MahjongGameEngine } from './gameEngine.js';
 import { InviteGate, loadInviteGateState, saveInviteGateState } from './inviteGate.js';
+import { MAX_ZIP_UPLOAD_BYTES, ThemeLibrary } from './themeLibrary.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +28,7 @@ function parseCliAndEnvConfig(): {
   inviteSecret?: string;
   inviteStateFile?: string;
   runtimeInfoFile?: string;
+  themesDir: string;
   inviteTtlMinutes?: number;
   inviteSessionHours?: number;
   maxInvites?: number;
@@ -58,6 +60,10 @@ function parseCliAndEnvConfig(): {
   const inviteStateFile = inviteStateFileRaw ? path.resolve(inviteStateFileRaw) : undefined;
   const runtimeInfoFileRaw = (getArg('--runtime-info-file') ?? process.env.RUNTIME_INFO_FILE)?.trim();
   const runtimeInfoFile = runtimeInfoFileRaw ? path.resolve(runtimeInfoFileRaw) : undefined;
+  const themesDirRaw = (getArg('--themes-dir') ?? process.env.THEMES_DIR)?.trim();
+  const themesDir = themesDirRaw
+    ? path.resolve(themesDirRaw)
+    : path.resolve(__dirname, '../../../data/themes');
   const inviteEnabled =
     args.includes('--invite') ||
     process.env.INVITE_MODE === 'true' ||
@@ -105,6 +111,7 @@ function parseCliAndEnvConfig(): {
     inviteSecret,
     inviteStateFile,
     runtimeInfoFile,
+    themesDir,
     inviteTtlMinutes,
     inviteSessionHours,
     maxInvites,
@@ -137,13 +144,16 @@ const {
   inviteSecret,
   inviteStateFile,
   runtimeInfoFile,
+  themesDir,
   inviteTtlMinutes,
   inviteSessionHours,
   maxInvites,
   publicUrl,
   roomConfig,
 } = parseCliAndEnvConfig();
+const themeLibrary = new ThemeLibrary({ themesDir });
 const engine = new MahjongGameEngine(roomConfig);
+engine.tileThemeValidator = (id) => themeLibrary.hasTheme(id);
 engine.gmMode = gmMode;
 const addresses = getLocalAddresses(port, host);
 engine.serverAddresses = addresses;
@@ -229,12 +239,172 @@ app.set('trust proxy', 1);
 if (!inviteGate.enabled) {
   app.use(cors());
 }
-app.use(express.json());
 app.use(inviteGate.createHttpMiddleware());
+
+const getRequesterInfo = (req: express.Request): { token: string | null; isHost: boolean } => {
+  const raw = req.header('x-session-token');
+  const token = typeof raw === 'string' && raw.trim().length > 0 && raw.length <= 128 ? raw.trim() : null;
+  if (!token) return { token: null, isHost: false };
+  const seat = engine.findSeatByToken(token);
+  const isHost = seat !== null && Boolean(engine.players[seat]?.isHost);
+  return { token, isHost };
+};
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, phase: engine.phase, addresses });
 });
+
+// ===================== Tile Theme Library APIs =====================
+
+app.get('/api/themes', (req, res) => {
+  const { token, isHost } = getRequesterInfo(req);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ themes: themeLibrary.listCatalog(token, isHost) });
+});
+
+app.get('/api/themes/:id/bundle', (req, res) => {
+  const bundle = themeLibrary.getBundle(req.params.id);
+  if (!bundle) {
+    res.status(404).json({ ok: false, error: '未找到该主题资源包。' });
+    return;
+  }
+  const etag = `"${bundle.catalog.contentHash}"`;
+  res.setHeader('ETag', etag);
+  if (req.query.v === bundle.catalog.contentHash) {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+  }
+  if (req.header('if-none-match') === etag) {
+    res.status(304).end();
+    return;
+  }
+  res.json(bundle);
+});
+
+app.get('/api/themes/:id/preview', (req, res) => {
+  const resolved = themeLibrary.resolvePreviewPath(req.params.id);
+  if (!resolved) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Content-Type', resolved.contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(resolved.filePath);
+});
+
+app.get('/api/themes/:id/assets/*', (req, res) => {
+  const wildcard = (req.params as unknown as Record<string, string | string[]>)[0];
+  const relPath = Array.isArray(wildcard) ? wildcard.join('/') : (wildcard ?? '');
+  const resolved = themeLibrary.resolveAssetPath(req.params.id, relPath);
+  if (!resolved) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Content-Type', resolved.contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (resolved.isSvg) {
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+  }
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(resolved.filePath);
+});
+
+app.post('/api/themes/upload-json', express.json({ limit: '2mb' }), (req, res) => {
+  const { token } = getRequesterInfo(req);
+  const body = req.body as {
+    rawJson?: unknown;
+    manifest?: unknown;
+    previewDataUrl?: string | null;
+  } | null;
+
+  const payload = body && typeof body === 'object' && ('rawJson' in body || 'manifest' in body)
+    ? (body.rawJson ?? body.manifest)
+    : body;
+
+  const result = themeLibrary.uploadJsonTheme({
+    rawJson: payload,
+    previewDataUrl: body && typeof body === 'object' ? body.previewDataUrl : null,
+    uploaderToken: token,
+    clientIp: req.ip,
+  });
+
+  if (!result.ok) {
+    res.status(result.statusCode ?? 400).json({
+      ok: false,
+      errors: result.errors ?? ['上传失败。'],
+      warnings: result.warnings ?? [],
+    });
+    return;
+  }
+
+  io.emit('themes:updated', { action: 'added', themeId: result.item!.id });
+  res.status(201).json({ ok: true, item: result.item, warnings: result.warnings ?? [] });
+});
+
+app.post(
+  '/api/themes/upload-zip',
+  express.raw({
+    type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
+    limit: MAX_ZIP_UPLOAD_BYTES + 1024,
+  }),
+  (req, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ ok: false, errors: ['未收到有效的 ZIP 文件内容。'] });
+      return;
+    }
+    const { token } = getRequesterInfo(req);
+    const result = themeLibrary.uploadZipTheme({
+      zipBuffer: req.body,
+      uploaderToken: token,
+      clientIp: req.ip,
+    });
+
+    if (!result.ok) {
+      res.status(result.statusCode ?? 400).json({
+        ok: false,
+        errors: result.errors ?? ['ZIP 上传失败。'],
+        warnings: result.warnings ?? [],
+      });
+      return;
+    }
+
+    io.emit('themes:updated', { action: 'added', themeId: result.item!.id });
+    res.status(201).json({ ok: true, item: result.item, warnings: result.warnings ?? [] });
+  }
+);
+
+app.put('/api/themes/:id/preview', express.json({ limit: '320kb' }), (req, res) => {
+  const { token, isHost } = getRequesterInfo(req);
+  const previewDataUrl = typeof req.body?.previewDataUrl === 'string' ? req.body.previewDataUrl : '';
+  const result = themeLibrary.setThemePreview(req.params.id, previewDataUrl, token, isHost);
+  if (!result.ok) {
+    res.status(result.statusCode ?? 400).json({ ok: false, error: result.error });
+    return;
+  }
+  io.emit('themes:updated', { action: 'updated', themeId: req.params.id });
+  res.json({ ok: true, previewUrl: result.previewUrl });
+});
+
+app.delete('/api/themes/:id', (req, res) => {
+  const { token, isHost } = getRequesterInfo(req);
+  const id = req.params.id;
+  const result = themeLibrary.deleteTheme(id, token, isHost);
+  if (!result.ok) {
+    res.status(result.statusCode ?? 400).json({ ok: false, error: result.error ?? '删除失败。' });
+    return;
+  }
+
+  const affected = engine.resetDeletedTileTheme(id);
+  io.emit('themes:updated', { action: 'deleted', themeId: id });
+  if (affected) {
+    broadcastState();
+  }
+  res.json({ ok: true });
+});
+
+app.use(express.json());
 
 // Serve built client static files in production (single-port LAN / public invite mode)
 const clientDistDir = path.resolve(__dirname, '../../client/dist');

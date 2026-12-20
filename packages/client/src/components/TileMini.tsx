@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useSyncExternalStore } from 'react';
 import { tileKindToZh, type TileKind, type TileThemeId } from '@mahjong/shared';
 import { getTileFaceDataUrl } from '../three/tileTextureFactory';
+import { tileThemeManager } from '../three/themes/themeManager';
 import { useGameStore } from '../store/gameStore';
 
 interface TileMiniProps {
@@ -20,6 +21,9 @@ const SIZE_CLASSES: Record<NonNullable<TileMiniProps['size']>, string> = {
   lg: 'w-12 h-16 rounded-[6px]',
 };
 
+const subscribeThemes = (cb: () => void) => tileThemeManager.subscribe(cb);
+const getThemeSnapshot = () => tileThemeManager.getVersion();
+
 export const TileMini: React.FC<TileMiniProps> = ({
   kind,
   size = 'sm',
@@ -31,7 +35,13 @@ export const TileMini: React.FC<TileMiniProps> = ({
 }) => {
   const storeTileTheme = useGameStore((s) => s.tileTheme);
   const activeTheme = themeOverride ?? storeTileTheme;
-  const src = useMemo(() => getTileFaceDataUrl(kind, activeTheme), [kind, activeTheme]);
+  // Re-compute DataURL automatically when a lazy-loaded theme finishes loading
+  const themeVersion = useSyncExternalStore(subscribeThemes, getThemeSnapshot, getThemeSnapshot);
+  const src = useMemo(
+    () => getTileFaceDataUrl(kind, activeTheme),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [kind, activeTheme, themeVersion]
+  );
   const title = tileKindToZh(kind);
 
   return (

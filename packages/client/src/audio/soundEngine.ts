@@ -1,3 +1,6 @@
+import type { ThemeSfxConfig, ThemeSfxPreset } from '@mahjong/shared';
+import { tileThemeManager } from '../three/themes/themeManager';
+
 /**
  * Procedural Web Audio API mahjong sound effects engine.
  * Synthesizes crisp ivory tile clicks, clacks, dice rattles, flower chimes, and Hu fanfare.
@@ -116,32 +119,143 @@ class MahjongSoundEngine {
     }
   }
 
-  public playDiscard(tileTheme?: string): void {
-    // Crisp ivory-on-felt snap
-    this.playNoiseBurst(0.06, 1750, 0.42);
-    this.playClickTone(1480, 0.055, 0.3);
-    this.playClickTone(620, 0.07, 0.22, 0.012);
+  private playFilteredNoise(
+    filterType: BiquadFilterType,
+    freq: number,
+    q: number,
+    duration: number,
+    gainPeak: number,
+    delaySec = 0
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime + delaySec;
+    const sampleRate = ctx.sampleRate;
+    const length = Math.max(1, Math.floor(sampleRate * duration));
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (length * 0.32));
+    }
 
-    // Subtle matching themed audio accent
-    if (tileTheme === 'pikachu') {
-      // Crisp electric zap crackle
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(freq, now);
+    filter.Q.setValueAtTime(q, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(gainPeak * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+  }
+
+  private playSynthOsc(
+    wave: OscillatorType,
+    freqFrom: number,
+    freqTo: number | undefined,
+    duration: number,
+    gainPeak: number,
+    delaySec = 0
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime + delaySec;
+    const osc = ctx.createOscillator();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(freqFrom, now);
+    if (freqTo !== undefined && freqTo !== freqFrom) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqTo), now + duration);
+    }
+
+    const gain = ctx.createGain();
+    const peak = Math.min(
+      0.55,
+      gainPeak * this.volume * (wave === 'square' || wave === 'sawtooth' ? 1.1 : 1.55)
+    );
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0002, peak), now + Math.min(0.01, duration * 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    if (wave === 'square' || wave === 'sawtooth') {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(Math.min(5200, Math.max(freqFrom, freqTo ?? freqFrom) * 3.2), now);
+      osc.connect(lp);
+      lp.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
+
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.025);
+  }
+
+  public playCustomSfx(sfx: ThemeSfxConfig): void {
+    for (const ev of sfx.events.slice(0, 8)) {
+      if (ev.type === 'noise') {
+        this.playFilteredNoise(ev.filter, ev.freq, ev.q, ev.duration, ev.gain, ev.delay);
+      } else {
+        this.playSynthOsc(ev.wave, ev.freqFrom, ev.freqTo, ev.duration, ev.gain, ev.delay);
+      }
+    }
+  }
+
+  public playDiscardPreview(sfx?: ThemeSfxConfig | null, preset: ThemeSfxPreset = 'classic'): void {
+    const hasCustom = Boolean(sfx && sfx.events.length > 0);
+    // Keep crisp tile snap slightly softer when custom SFX is present so AI's custom audio shines clearly
+    this.playNoiseBurst(0.055, 1750, hasCustom ? 0.24 : 0.42);
+    this.playClickTone(1480, 0.05, hasCustom ? 0.16 : 0.3);
+    this.playClickTone(620, 0.065, hasCustom ? 0.13 : 0.22, 0.012);
+    if (hasCustom && sfx) {
+      this.playCustomSfx(sfx);
+      return;
+    }
+    this.playPresetAccent(preset);
+  }
+
+  private playPresetAccent(sfxPreset: ThemeSfxPreset): void {
+    if (sfxPreset === 'spark') {
       this.playNoiseBurst(0.09, 3800, 0.26, 0);
       this.playClickTone(2400, 0.08, 0.14, 0.02);
       this.playClickTone(1800, 0.06, 0.12, 0.06);
-    } else if (tileTheme === 'doraemon') {
-      // Magical bell-door chime
+    } else if (sfxPreset === 'bell') {
       this.playBell(880, 0.16, 0.12, 0.03);
       this.playBell(1318.5, 0.22, 0.14, 0.11);
-    } else if (tileTheme === 'peashooter') {
-      // Earthy rustle + bouncy sprout pop
+    } else if (sfxPreset === 'pop') {
       this.playNoiseBurst(0.08, 650, 0.32, 0.02);
       this.playClickTone(420, 0.09, 0.2, 0.07);
       this.playBell(587.33, 0.14, 0.11, 0.12);
-    } else if (tileTheme === 'kirby') {
-      // Twinkly falling star + starburst chime
+    } else if (sfxPreset === 'chime') {
       this.playBell(1046.5, 0.16, 0.12, 0.02);
       this.playBell(1318.5, 0.18, 0.12, 0.12);
       this.playBell(1567.98, 0.26, 0.15, 0.22);
+    }
+  }
+
+  public playDiscard(tileTheme?: string): void {
+    const customSfx = tileTheme ? tileThemeManager.getThemeSfx(tileTheme) : null;
+    const hasCustom = Boolean(customSfx && customSfx.events.length > 0);
+
+    // Crisp ivory-on-felt snap (softened slightly when custom SFX is present so it never masks custom synth audio)
+    this.playNoiseBurst(0.055, 1750, hasCustom ? 0.24 : 0.42);
+    this.playClickTone(1480, 0.05, hasCustom ? 0.16 : 0.3);
+    this.playClickTone(620, 0.065, hasCustom ? 0.13 : 0.22, 0.012);
+
+    if (tileTheme) {
+      if (hasCustom && customSfx) {
+        this.playCustomSfx(customSfx);
+        return;
+      }
+      const sfxPreset = tileThemeManager.getThemeMeta(tileTheme)?.sfxPreset ?? 'classic';
+      this.playPresetAccent(sfxPreset);
     }
   }
 

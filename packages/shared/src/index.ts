@@ -1,4 +1,5 @@
 export * from './tiles.js';
+export * from './tileThemes.js';
 export * from './types.js';
 export * from './fanCatalog.js';
 export * from './scorer.js';

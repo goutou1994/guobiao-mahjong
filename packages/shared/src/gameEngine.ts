@@ -13,6 +13,10 @@ import {
   type TileKind,
 } from './tiles.js';
 import {
+  BUILTIN_THEME_ID_SET,
+  VALID_THEME_ID_REGEX,
+} from './tileThemes.js';
+import {
   DEFAULT_ROOM_CONFIG,
   type AvailableActions,
   type ChiOption,
@@ -67,13 +71,6 @@ interface PendingClaimWindow {
 
 const BOT_NAMES = ['青龙AI', '白虎AI', '朱雀AI', '玄武AI'];
 const BOT_BACK_COLORS = ['#16805f', '#1d6fa5', '#9f2d2d', '#5b4b8a'];
-const VALID_TILE_THEMES = new Set<TileThemeId>([
-  'classic',
-  'pikachu',
-  'doraemon',
-  'peashooter',
-  'kirby',
-]);
 
 function toSimpleMelds(melds: readonly Meld[]): SimpleMeld[] {
   return melds.map((m) => ({
@@ -162,9 +159,30 @@ export class MahjongGameEngine {
     return raw;
   }
 
+  /** Optional external validator for dynamic server theme registry */
+  public tileThemeValidator: ((id: string) => boolean) | null = null;
+
   private sanitizeTileTheme(raw?: string | null): TileThemeId {
-    if (raw && VALID_TILE_THEMES.has(raw as TileThemeId)) return raw as TileThemeId;
-    return 'classic';
+    if (typeof raw !== 'string') return 'classic';
+    const id = raw.trim();
+    if (!id || !VALID_THEME_ID_REGEX.test(id)) return 'classic';
+    if (BUILTIN_THEME_ID_SET.has(id)) return id;
+    if (this.tileThemeValidator) {
+      return this.tileThemeValidator(id) ? id : 'classic';
+    }
+    return id;
+  }
+
+  /** Reset any seated player currently using a deleted theme back to 'classic'. Returns true if changed. */
+  public resetDeletedTileTheme(deletedThemeId: string): boolean {
+    let changed = false;
+    for (const p of this.players) {
+      if (p && p.tileTheme === deletedThemeId) {
+        p.tileTheme = 'classic';
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   private sanitizeHexColor(raw?: string | null, fallback = '#16805f'): string {

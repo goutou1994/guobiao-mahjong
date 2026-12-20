@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -10,6 +10,7 @@ import {
   Crown,
   Download,
   Eye,
+  Library,
   LogOut,
   Maximize2,
   Minimize2,
@@ -22,14 +23,17 @@ import {
   UserPlus,
   Volume2,
   VolumeX,
+  Wand2,
   WifiOff,
   Wrench,
 } from 'lucide-react';
 import {
+  BUILTIN_THEME_CATALOG,
   generateAdvisorPrompt,
   tileKindToZh,
   WIND_NAMES,
   type PlayerView,
+  type ThemeCatalogItem,
 } from '@mahjong/shared';
 import {
   CLASSIC_BACK_PRESETS,
@@ -41,9 +45,12 @@ import {
 import { useHandAnalysis } from '../hooks/useHandAnalysis';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { usePwaInstall } from '../hooks/usePwaInstall';
-import { TILE_THEMES, TILE_THEME_MAP } from '../three/themes/tileThemeTypes';
+import { tileThemeManager } from '../three/themes/themeManager';
 import { processAvatarFile } from '../utils/avatarUpload';
 import { ActionCallout } from './ActionCallout';
+
+const subscribeThemes = (cb: () => void) => tileThemeManager.subscribe(cb);
+const getThemeVersion = () => tileThemeManager.getVersion();
 
 const CAMERA_CYCLE: CameraPreset[] = ['standard', 'overhead', 'closeup'];
 const CAMERA_LABELS: Record<CameraPreset, string> = {
@@ -76,6 +83,8 @@ export const GameHUD: React.FC = () => {
   const setTheme = useGameStore((s) => s.setTheme);
   const tileTheme = useGameStore((s) => s.tileTheme);
   const setTileTheme = useGameStore((s) => s.setTileTheme);
+  const recentTileThemes = useGameStore((s) => s.recentTileThemes);
+  const openThemeLibrary = useGameStore((s) => s.openThemeLibrary);
   const customBackColor = useGameStore((s) => s.customBackColor);
   const setCustomBackColor = useGameStore((s) => s.setCustomBackColor);
   const aoQuality = useGameStore((s) => s.aoQuality);
@@ -110,6 +119,7 @@ export const GameHUD: React.FC = () => {
   const { canInstall, promptInstall } = usePwaInstall();
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
   const [showTileThemeMenu, setShowTileThemeMenu] = useState(false);
+  const [showDisplayMenu, setShowDisplayMenu] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showEndMatchConfirm, setShowEndMatchConfirm] = useState(false);
   const [spectatorName, setSpectatorName] = useState(
@@ -141,6 +151,32 @@ export const GameHUD: React.FC = () => {
     return () => clearInterval(id);
   }, [gameState?.turnDeadline]);
 
+  const themeVersion = useSyncExternalStore(subscribeThemes, getThemeVersion, getThemeVersion);
+  const themeCatalog = useMemo(() => {
+    void themeVersion;
+    return tileThemeManager.getCatalog();
+  }, [themeVersion]);
+
+  const quickThemes = useMemo(() => {
+    const byId = new Map<string, ThemeCatalogItem>(themeCatalog.map((t) => [t.id, t]));
+    const picked: ThemeCatalogItem[] = [];
+    const pushIf = (id: string) => {
+      const item = byId.get(id);
+      if (item && !picked.some((x) => x.id === item.id)) picked.push(item);
+    };
+    pushIf('classic');
+    if (tileTheme !== 'classic') pushIf(tileTheme);
+    for (const id of recentTileThemes) {
+      if (picked.length >= 5) break;
+      pushIf(id);
+    }
+    for (const item of themeCatalog) {
+      if (picked.length >= 5) break;
+      pushIf(item.id);
+    }
+    return picked;
+  }, [themeCatalog, tileTheme, recentTileThemes]);
+
   if (!gameState) return null;
 
   const isPlaying = gameState.phase !== 'lobby';
@@ -148,7 +184,8 @@ export const GameHUD: React.FC = () => {
   const me = mySeat !== null ? gameState.players[mySeat] : null;
   const isHost = Boolean(me?.isHost);
   const botSeats = gameState.players.filter((p): p is PlayerView => Boolean(p && p.isBot));
-  const activeTileThemeMeta = TILE_THEME_MAP.get(tileTheme) ?? TILE_THEMES[0];
+  const activeTileThemeMeta =
+    tileThemeManager.getThemeMeta(tileTheme) ?? BUILTIN_THEME_CATALOG[0];
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -606,9 +643,22 @@ export const GameHUD: React.FC = () => {
 
                   {/* Personal Tile Style Picker */}
                   <div className="p-2 rounded-xl ms-card space-y-1.5">
-                    <div className="text-[10px] font-bold text-[#f3d68f]">我的麻将风格</div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold text-[#f3d68f]">我的麻将主题</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileMenu(false);
+                          openThemeLibrary('library');
+                        }}
+                        className="text-[10px] font-bold text-[#8bc2ff] hover:underline inline-flex items-center gap-0.5"
+                      >
+                        <Library className="w-3 h-3" />
+                        <span>主题库 ({themeCatalog.length})</span>
+                      </button>
+                    </div>
                     <div className="grid grid-cols-2 gap-1">
-                      {TILE_THEMES.map((t) => {
+                      {quickThemes.map((t) => {
                         const active = tileTheme === t.id;
                         const swatchBg =
                           t.id === 'classic'
@@ -678,8 +728,8 @@ export const GameHUD: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Desktop Full Toolbar (>= lg) */}
-        <div className="hidden lg:flex items-center gap-1.5 flex-wrap justify-end pointer-events-auto">
+        {/* Right: Desktop Single-Row Toolbar (>= lg) */}
+        <div className="hidden lg:flex items-center gap-1.5 flex-nowrap justify-end pointer-events-auto shrink-0">
           {gameState.gmMode && (
             <button
               onClick={() => setShowGmModal(true)}
@@ -761,9 +811,12 @@ export const GameHUD: React.FC = () => {
           {/* Personal Tile Style Dropdown */}
           <div className="relative">
             <button
-              onClick={() => setShowTileThemeMenu((v) => !v)}
+              onClick={() => {
+                setShowDisplayMenu(false);
+                setShowTileThemeMenu((v) => !v);
+              }}
               title="我的麻将风格与原版牌背调色（全桌可见）"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-bold"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-bold whitespace-nowrap"
             >
               <span
                 className="w-3 h-3 rounded-full border border-[#fff4d4]/70"
@@ -784,10 +837,10 @@ export const GameHUD: React.FC = () => {
                 />
                 <div className="absolute right-0 mt-2 w-72 p-2.5 rounded-2xl ms-panel z-50 space-y-1.5">
                   <div className="px-2 py-0.5 flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-[#f3d68f]">我的麻将风格</span>
+                    <span className="text-[11px] font-bold text-[#f3d68f]">我的麻将主题</span>
                     <span className="text-[10px] text-[#8bc2ff]">全桌可见 · 仅换自己</span>
                   </div>
-                  {TILE_THEMES.map((t) => {
+                  {quickThemes.map((t) => {
                     const active = tileTheme === t.id;
                     const swatchBg =
                       t.id === 'classic'
@@ -812,16 +865,41 @@ export const GameHUD: React.FC = () => {
                           style={{ background: swatchBg }}
                         />
                         <div className="min-w-0">
-                          <div className="text-xs font-bold text-[#fff6e0]">
+                          <div className="text-xs font-bold text-[#fff6e0] truncate">
                             {t.id === 'classic' ? '原版（经典国风 · 可调牌背色）' : t.name}
                           </div>
-                          <div className="text-[10px] text-[#9cb7de] leading-snug mt-0.5">
+                          <div className="text-[10px] text-[#9cb7de] leading-snug mt-0.5 line-clamp-1">
                             {t.description}
                           </div>
                         </div>
                       </button>
                     );
                   })}
+
+                  <div className="pt-1.5 border-t border-[#d4a955]/25 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTileThemeMenu(false);
+                        openThemeLibrary('library');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#142d5c] hover:bg-[#1b3d7a] border border-[#d4a955]/45 text-[11px] font-bold text-[#fce4a6] inline-flex items-center justify-center gap-1"
+                    >
+                      <Library className="w-3.5 h-3.5" />
+                      <span>主题库 ({themeCatalog.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTileThemeMenu(false);
+                        openThemeLibrary('create');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg ms-btn-gold text-[11px] font-extrabold inline-flex items-center justify-center gap-1"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" />
+                      <span>AI 创作</span>
+                    </button>
+                  </div>
 
                   {tileTheme === 'classic' && (
                     <div className="mt-1.5 pt-2.5 px-2 pb-1 border-t border-[#d4a955]/25 space-y-2">
@@ -866,91 +944,148 @@ export const GameHUD: React.FC = () => {
             )}
           </div>
 
-          <button
-            onClick={cycleCamera}
-            title="切换 3D 视角"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-semibold"
-          >
-            <Camera className="w-3.5 h-3.5 text-[#f2cb74]" />
-            <span className="hidden xl:inline">{CAMERA_LABELS[cameraPreset]}</span>
-          </button>
-
-          <button
-            onClick={cycleTheme}
-            title="切换牌桌绒布主题"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-semibold"
-          >
-            <Palette className="w-3.5 h-3.5 text-[#f2cb74]" />
-            <span className="hidden xl:inline">{THEME_LABELS[theme]}</span>
-          </button>
-
-          <button
-            onClick={cycleAO}
-            title="切换环境光遮蔽（GTAO + 桌面接触阴影）"
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold ${
-              aoQuality === 'off' ? 'ms-btn-navy opacity-75' : 'ms-btn-navy'
-            }`}
-          >
-            <Contrast
-              className={`w-3.5 h-3.5 ${
-                aoQuality === 'off' ? 'text-slate-400' : 'text-[#f2cb74]'
-              }`}
-            />
-            <span className="hidden xl:inline">{AO_LABELS[aoQuality]}</span>
-          </button>
-
-          <div className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-xl ms-panel-soft">
+          {/* Display, Graphics & Audio Settings Dropdown (keeps desktop top bar cleanly single-row!) */}
+          <div className="relative">
             <button
-              onClick={() => setMuted(!muted)}
-              className="text-[#f2cb74] hover:text-[#fff4d4]"
-              title={muted ? '取消静音' : '静音'}
-            >
-              {muted ? (
-                <VolumeX className="w-4 h-4 text-rose-400" />
-              ) : (
-                <Volume2 className="w-4 h-4 text-[#f2cb74]" />
-              )}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={muted ? 0 : volume}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (muted && v > 0) setMuted(false);
-                setVolume(v);
+              type="button"
+              onClick={() => {
+                setShowTileThemeMenu(false);
+                setShowDisplayMenu((v) => !v);
               }}
-              className="w-12 accent-[#e5bd66] cursor-pointer hidden sm:block"
-            />
+              title="画面、视角、桌布、AO 画质与音效设置"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-semibold whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#f2cb74]" />
+              <span>画面设置</span>
+            </button>
+
+            {showDisplayMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowDisplayMenu(false)}
+                />
+                <div className="absolute right-0 mt-2 w-64 p-3 rounded-2xl ms-panel z-50 space-y-2.5 text-xs">
+                  <div className="text-[11px] font-bold text-[#f3d68f]">画面、视角与音效</div>
+
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={cycleCamera}
+                      className="w-full px-2.5 py-1.5 rounded-xl ms-btn-navy flex items-center justify-between text-xs font-semibold"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[#c7daf5]">
+                        <Camera className="w-3.5 h-3.5 text-[#f2cb74]" />
+                        3D 视角
+                      </span>
+                      <span className="text-[#fae2a3] font-bold">{CAMERA_LABELS[cameraPreset]}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={cycleTheme}
+                      className="w-full px-2.5 py-1.5 rounded-xl ms-btn-navy flex items-center justify-between text-xs font-semibold"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[#c7daf5]">
+                        <Palette className="w-3.5 h-3.5 text-[#f2cb74]" />
+                        牌桌绒布
+                      </span>
+                      <span className="text-[#fae2a3] font-bold">{THEME_LABELS[theme]}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={cycleAO}
+                      className="w-full px-2.5 py-1.5 rounded-xl ms-btn-navy flex items-center justify-between text-xs font-semibold"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[#c7daf5]">
+                        <Contrast
+                          className={`w-3.5 h-3.5 ${
+                            aoQuality === 'off' ? 'text-slate-400' : 'text-[#f2cb74]'
+                          }`}
+                        />
+                        环境光遮蔽
+                      </span>
+                      <span className="text-[#fae2a3] font-bold">{AO_LABELS[aoQuality]}</span>
+                    </button>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#d4a955]/25 space-y-2">
+                    <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl bg-[#071329] border border-[#2c4678]">
+                      <button
+                        type="button"
+                        onClick={() => setMuted(!muted)}
+                        className="text-[#f2cb74] hover:text-[#fff4d4]"
+                        title={muted ? '取消静音' : '静音'}
+                      >
+                        {muted ? (
+                          <VolumeX className="w-4 h-4 text-rose-400" />
+                        ) : (
+                          <Volume2 className="w-4 h-4 text-[#f2cb74]" />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={muted ? 0 : volume}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (muted && v > 0) setMuted(false);
+                          setVolume(v);
+                        }}
+                        className="flex-1 accent-[#e5bd66] cursor-pointer"
+                      />
+                      <span className="text-[10px] font-mono text-[#9cb7de] w-8 text-right">
+                        {muted ? '静音' : `${Math.round(volume * 100)}%`}
+                      </span>
+                    </div>
+
+                    {canInstall && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDisplayMenu(false);
+                          void handleInstallPwa();
+                        }}
+                        className="w-full py-1.5 rounded-xl ms-btn-gold text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>安装为桌面应用 (PWA)</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setMuted(!muted)}
+            title={muted ? '取消静音' : '一键静音'}
+            className="p-1.5 rounded-xl ms-btn-navy text-xs"
+          >
+            {muted ? (
+              <VolumeX className="w-4 h-4 text-rose-400" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-[#f2cb74]" />
+            )}
+          </button>
 
           <button
             type="button"
             onClick={handleToggleFullscreen}
             title={isFullscreen ? '退出全屏' : '全屏显示'}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-semibold"
+            className="p-1.5 rounded-xl ms-btn-navy text-xs"
           >
             {isFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5 text-[#fae2a3]" />
+              <Minimize2 className="w-4 h-4 text-[#fae2a3]" />
             ) : (
-              <Maximize2 className="w-3.5 h-3.5 text-[#f2cb74]" />
+              <Maximize2 className="w-4 h-4 text-[#f2cb74]" />
             )}
-            <span className="hidden xl:inline">{isFullscreen ? '退出全屏' : '全屏'}</span>
           </button>
-
-          {canInstall && (
-            <button
-              type="button"
-              onClick={handleInstallPwa}
-              title="将游戏安装为桌面/手机独立应用 (PWA)"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl ms-btn-gold text-xs font-extrabold"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>安装应用</span>
-            </button>
-          )}
         </div>
       </div>
 

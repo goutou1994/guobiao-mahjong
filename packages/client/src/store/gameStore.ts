@@ -11,6 +11,7 @@ import {
 import { soundEngine } from '../audio/soundEngine';
 import { OfflineGameController } from '../offline/offlineController';
 import type { TileThemeId } from '../three/themes/tileThemeTypes';
+import { tileThemeManager } from '../three/themes/themeManager';
 import {
   detectGrandWinFromWinner,
   type GrandWinPayload,
@@ -54,7 +55,47 @@ const STORAGE_OFFLINE_NAME_KEY = 'mcr_mahjong_offline_name';
 const STORAGE_AVATAR_KEY = 'mcr_mahjong_avatar';
 const STORAGE_THEME_KEY = 'mcr_mahjong_theme';
 const STORAGE_TILE_THEME_KEY = 'mcr_mahjong_tile_theme';
+const STORAGE_RECENT_THEMES_KEY = 'mcr_mahjong_recent_tile_themes';
 const STORAGE_CUSTOM_BACK_KEY = 'mcr_mahjong_custom_back_color';
+
+function loadRecentTileThemes(): TileThemeId[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_RECENT_THEMES_KEY);
+    if (!raw) return ['pikachu', 'doraemon', 'peashooter', 'kirby'];
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) {
+      const cleaned = arr.filter((x): x is string => typeof x === 'string' && x !== 'classic');
+      if (cleaned.length > 0) return cleaned.slice(0, 6);
+    }
+  } catch {
+    // ignore
+  }
+  return ['pikachu', 'doraemon', 'peashooter', 'kirby'];
+}
+
+function saveRecentTileThemes(list: TileThemeId[]): void {
+  try {
+    localStorage.setItem(STORAGE_RECENT_THEMES_KEY, JSON.stringify(list.slice(0, 6)));
+  } catch {
+    // ignore
+  }
+}
+
+function resolveSeatEffectiveTheme(
+  seat: number,
+  serverTheme: TileThemeId | undefined,
+  mySeat: number | null,
+  localTileTheme: TileThemeId
+): TileThemeId {
+  if (mySeat !== null && seat === mySeat && tileThemeManager.isLocalDraft(localTileTheme)) {
+    return localTileTheme;
+  }
+  return serverTheme ?? 'classic';
+}
+
+function toOnlineThemeId(tileTheme: TileThemeId): TileThemeId {
+  return tileThemeManager.isLocalDraft(tileTheme) ? 'classic' : tileTheme;
+}
 const STORAGE_AO_QUALITY_KEY = 'mcr_mahjong_ao_quality';
 
 export const CLASSIC_BACK_PRESETS: readonly { name: string; hex: string }[] = [
@@ -129,6 +170,7 @@ interface GameStoreState {
   cameraPreset: CameraPreset;
   theme: TableTheme;
   tileTheme: TileThemeId;
+  recentTileThemes: TileThemeId[];
   customBackColor: string;
   aoQuality: AOQuality;
   muted: boolean;
@@ -140,6 +182,8 @@ interface GameStoreState {
   showRecommender: boolean;
   showPromptModal: boolean;
   showGmModal: boolean;
+  showThemeLibrary: boolean;
+  themeLibraryTab: 'library' | 'create';
 
   // Notifications, visual callouts, Grand Win Cinema & GM previews
   toast: string | null;
@@ -185,6 +229,9 @@ interface GameStoreState {
   setShowRecommender: (v: boolean) => void;
   setShowPromptModal: (v: boolean) => void;
   setShowGmModal: (v: boolean) => void;
+  openThemeLibrary: (tab?: 'library' | 'create') => void;
+  setShowThemeLibrary: (v: boolean) => void;
+  refreshThemeCatalog: () => Promise<void>;
   setGrandWinCinema: (payload: GrandWinPayload | null) => void;
   openGmPreview: (
     cinema: GrandWinPayload | null,
@@ -269,11 +316,17 @@ function applyIncomingGameState(
       for (const ev of newEvents) {
         const actor = state.players[ev.seat];
         const actorName = actor?.name ?? '';
+        const effectiveActorTheme = resolveSeatEffectiveTheme(
+          ev.seat,
+          actor?.tileTheme,
+          state.mySeat,
+          get().tileTheme
+        );
         const baseMeta = {
           seat: ev.seat,
           avatar: actor?.avatar ?? null,
           tileKind: ev.tileKind,
-          tileTheme: actor?.tileTheme ?? 'classic',
+          tileTheme: effectiveActorTheme,
         };
 
         if (ev.type === 'round_start') {
@@ -281,7 +334,7 @@ function applyIncomingGameState(
         } else if (ev.type === 'draw') {
           if (ev.seat === state.mySeat) soundEngine.playDraw();
         } else if (ev.type === 'discard') {
-          soundEngine.playDiscard(actor?.tileTheme);
+          soundEngine.playDiscard(effectiveActorTheme);
           playedDiscardSound = true;
           if (state.lastDiscard) lastSoundDiscardId = state.lastDiscard.tile.id;
         } else if (ev.type === 'flower') {
@@ -349,10 +402,22 @@ function applyIncomingGameState(
         const hadPrevState = get().gameState !== null && get().gameState?.phase !== 'lobby';
         lastSoundDiscardId = state.lastDiscard.tile.id;
         if (hadPrevState) {
-          const discarderTheme = state.players[state.lastDiscard.seat]?.tileTheme;
+          const discarderTheme = resolveSeatEffectiveTheme(
+            state.lastDiscard.seat,
+            state.players[state.lastDiscard.seat]?.tileTheme,
+            state.mySeat,
+            get().tileTheme
+          );
           soundEngine.playDiscard(discarderTheme);
         }
       }
+    }
+  }
+
+  // Ensure any seated players' themes are lazily loaded in the background
+  for (const p of state.players) {
+    if (p?.tileTheme && p.tileTheme !== 'classic') {
+      void tileThemeManager.ensureThemeLoaded(p.tileTheme);
     }
   }
 
@@ -396,6 +461,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   cameraPreset: 'standard',
   theme: (localStorage.getItem(STORAGE_THEME_KEY) as TableTheme) || 'emerald',
   tileTheme: (localStorage.getItem(STORAGE_TILE_THEME_KEY) as TileThemeId) || 'classic',
+  recentTileThemes: loadRecentTileThemes(),
   customBackColor: localStorage.getItem(STORAGE_CUSTOM_BACK_KEY) || '#16805f',
   aoQuality: getInitialAOQuality(),
   muted: false,
@@ -406,6 +472,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   showRecommender: false,
   showPromptModal: false,
   showGmModal: false,
+  showThemeLibrary: false,
+  themeLibraryTab: 'library',
 
   toast: null,
   actionBanner: null,
@@ -414,6 +482,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   gmPreviewPlayers: null,
 
   connect: () => {
+    void tileThemeManager.initLocalCache().then(() => {
+      const cur = get().tileTheme;
+      if (cur && cur !== 'classic') {
+        void tileThemeManager.ensureThemeLoaded(cur);
+      }
+    });
+
     const existing = get().socket;
     if (existing) {
       if (!existing.connected) existing.connect();
@@ -432,17 +507,36 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     socket.on('connect', () => {
       if (get().offlineMode) return;
       set({ connected: true, lastError: null, connectError: null });
-      // Auto-rejoin if user had previously saved a name / active session
       const { token, playerName, playerAvatar, tileTheme, customBackColor } = get();
+      // Refresh server theme catalog & ensure saved theme exists
+      void tileThemeManager.refreshServerCatalog(token).then((catalog) => {
+        const current = get().tileTheme;
+        if (current !== 'classic' && !catalog.some((t) => t.id === current)) {
+          get().setTileTheme('classic');
+        } else if (current !== 'classic') {
+          void tileThemeManager.ensureThemeLoaded(current);
+        }
+      });
+      // Auto-rejoin if user had previously saved a name / active session
       if (playerName) {
         socket.emit('room:join', {
           token,
           name: playerName,
           avatar: playerAvatar,
-          tileTheme,
+          tileTheme: toOnlineThemeId(tileTheme),
           customBackColor,
         });
       }
+    });
+
+    socket.on('themes:updated', (ev?: { action?: string; themeId?: string }) => {
+      if (get().offlineMode) return;
+      void tileThemeManager.refreshServerCatalog(get().token).then(() => {
+        if (ev?.action === 'deleted' && ev.themeId && get().tileTheme === ev.themeId) {
+          get().setTileTheme('classic');
+          get().showToast('你当前使用的自定义主题已被移除，已自动切回经典原版。');
+        }
+      });
     });
 
     socket.on('disconnect', () => {
@@ -620,7 +714,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       token,
       name: finalName,
       avatar: playerAvatar,
-      tileTheme,
+      tileTheme: toOnlineThemeId(tileTheme),
       customBackColor,
     });
   },
@@ -636,7 +730,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       name: finalName,
       seat,
       avatar: playerAvatar,
-      tileTheme,
+      tileTheme: toOnlineThemeId(tileTheme),
       customBackColor,
     });
   },
@@ -736,14 +830,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setTileTheme: (tileTheme) => {
     localStorage.setItem(STORAGE_TILE_THEME_KEY, tileTheme);
-    set({ tileTheme });
+    let nextRecent = get().recentTileThemes;
+    if (tileTheme !== 'classic') {
+      nextRecent = [tileTheme, ...nextRecent.filter((id) => id !== tileTheme)].slice(0, 6);
+      saveRecentTileThemes(nextRecent);
+      void tileThemeManager.ensureThemeLoaded(tileTheme);
+    }
+    set({ tileTheme, recentTileThemes: nextRecent });
     const { offlineMode, socket, gameState, customBackColor } = get();
     if (offlineMode && offlineController) {
       offlineController.updateTileStyle(tileTheme, customBackColor);
       return;
     }
     if (socket && gameState?.mySeat !== null && gameState?.mySeat !== undefined) {
-      socket.emit('room:update_tile_style', { tileTheme, customBackColor });
+      socket.emit('room:update_tile_style', {
+        tileTheme: toOnlineThemeId(tileTheme),
+        customBackColor,
+      });
     }
   },
 
@@ -756,7 +859,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     if (socket && gameState?.mySeat !== null && gameState?.mySeat !== undefined) {
-      socket.emit('room:update_tile_style', { tileTheme, customBackColor: hex });
+      socket.emit('room:update_tile_style', {
+        tileTheme: toOnlineThemeId(tileTheme),
+        customBackColor: hex,
+      });
     }
   },
 
@@ -780,6 +886,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setShowRecommender: (showRecommender) => set({ showRecommender }),
   setShowPromptModal: (showPromptModal) => set({ showPromptModal }),
   setShowGmModal: (showGmModal) => set({ showGmModal }),
+  openThemeLibrary: (tab = 'library') => {
+    set({ showThemeLibrary: true, themeLibraryTab: tab });
+    if (!get().offlineMode) {
+      void tileThemeManager.refreshServerCatalog(get().token);
+    } else {
+      void tileThemeManager.initLocalCache();
+    }
+  },
+  setShowThemeLibrary: (showThemeLibrary) => set({ showThemeLibrary }),
+  refreshThemeCatalog: async () => {
+    if (get().offlineMode) {
+      await tileThemeManager.initLocalCache();
+    } else {
+      await tileThemeManager.refreshServerCatalog(get().token);
+    }
+  },
   setGrandWinCinema: (grandWinCinema) => set({ grandWinCinema }),
 
   openGmPreview: (cinema, settlement, players = null) =>

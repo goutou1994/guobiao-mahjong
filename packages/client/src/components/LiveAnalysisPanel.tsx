@@ -43,7 +43,7 @@ export const LiveAnalysisPanel: React.FC = () => {
     return (
       <button
         onClick={() => setShowLivePanel(true)}
-        className="fixed right-1.5 sm:right-3 top-12 sm:top-16 z-20 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl ms-btn-navy text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5"
+        className="fixed right-1.5 sm:right-3 top-12 sm:top-[54px] z-20 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl ms-btn-navy text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5"
       >
         <Sparkles className="w-3.5 h-3.5 text-[#f2cb74]" />
         <span className="hidden sm:inline">实时番数 ({analysis.confirmedFanTotal}番)</span>
@@ -74,11 +74,11 @@ export const LiveAnalysisPanel: React.FC = () => {
         className="fixed inset-0 z-30 bg-black/30 lg:hidden"
         onClick={() => setShowLivePanel(false)}
       />
-      <div className="fixed right-1.5 sm:right-3 top-12 sm:top-16 z-30 lg:z-20 w-[min(18.5rem,calc(100vw-0.75rem))] lg:w-72 max-h-[calc(100dvh-4.5rem)] lg:max-h-[calc(100dvh-11rem)] flex flex-col rounded-2xl ms-panel-soft overflow-hidden text-[#f4ecda]">
+      <div className="fixed right-1.5 sm:right-3 top-12 sm:top-[54px] z-30 lg:z-20 w-[min(17.5rem,calc(100vw-0.75rem))] lg:w-64 max-h-[calc(100dvh-4.5rem)] lg:max-h-[calc(100dvh-18.5rem)] flex flex-col rounded-2xl ms-panel-soft overflow-hidden text-[#f4ecda]">
       {/* Header */}
-      <div className="px-3.5 py-2.5 ms-header flex items-center justify-between">
+      <div className="px-3 py-2 ms-header flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1.5">
-          <Sparkles className="w-4 h-4 text-[#f2cb74]" />
+          <Sparkles className="w-3.5 h-3.5 text-[#f2cb74]" />
           <span className="text-xs font-bold tracking-wide text-[#fae2a3]">
             实时手牌与听牌分析
           </span>
@@ -86,15 +86,15 @@ export const LiveAnalysisPanel: React.FC = () => {
         <button
           onClick={() => setShowLivePanel(false)}
           title="收起面板"
-          className="p-1 rounded-md text-[#9cb7de] hover:text-[#fff4d4] hover:bg-[#1a3466]"
+          className="p-0.5 rounded-md text-[#9cb7de] hover:text-[#fff4d4] hover:bg-[#1a3466]"
         >
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="p-3.5 space-y-3.5 overflow-y-auto text-xs">
+      <div className="p-2.5 space-y-2.5 overflow-y-auto text-xs">
         {/* Progress to 8-fan minimum */}
-        <div className="p-2.5 rounded-xl ms-card space-y-1.5">
+        <div className="p-2 rounded-xl ms-card space-y-1">
           <div className="flex items-center justify-between">
             <span className="text-[#e6dbc2] font-medium">
               当前基础番{' '}
@@ -274,7 +274,7 @@ export const LiveAnalysisPanel: React.FC = () => {
                   key={r.id}
                   type="button"
                   onClick={() => setShowRecommender(true)}
-                  className="w-full text-left p-2 rounded-lg ms-card hover:border-[#f2cb74]/70 transition-colors space-y-1"
+                  className="w-full text-left p-1.5 rounded-lg ms-card hover:border-[#f2cb74]/70 transition-colors space-y-0.5"
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="font-bold text-[#fff5dc] truncate">{r.title}</span>

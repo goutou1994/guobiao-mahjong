@@ -16,25 +16,111 @@ import {
 
 import { heightCanvasToNormalTexture } from './tableTextures';
 import type { ThemedTileRenderer, TileThemeId } from './themes/tileThemeTypes';
-import { pikachuTheme } from './themes/pikachuTheme';
-import { doraemonTheme } from './themes/doraemonTheme';
-import { peashooterTheme } from './themes/peashooterTheme';
-import { kirbyTheme } from './themes/kirbyTheme';
+import { tileThemeManager } from './themes/themeManager';
 
 const W = 512;
 const H = 680;
 
-const CUSTOM_THEMES: Partial<Record<TileThemeId, ThemedTileRenderer>> = {
-  pikachu: pikachuTheme,
-  doraemon: doraemonTheme,
-  peashooter: peashooterTheme,
-  kirby: kirbyTheme,
-};
-
+const MAX_CACHED_GPU_THEMES = 6;
 const faceTextureCache = new Map<string, THREE.CanvasTexture>();
 const normalTextureCache = new Map<string, THREE.CanvasTexture>();
 const backTextureCache = new Map<TileThemeId, THREE.CanvasTexture>();
 const dataUrlCache = new Map<string, string>();
+const themeLastUsedAt = new Map<TileThemeId, number>();
+let pinnedGpuThemes = new Set<TileThemeId>(['classic']);
+const evictionListeners = new Set<(evictedThemeId: TileThemeId) => void>();
+
+export function onGpuThemeEvicted(cb: (themeId: TileThemeId) => void): () => void {
+  evictionListeners.add(cb);
+  return () => {
+    evictionListeners.delete(cb);
+  };
+}
+
+export function setPinnedGpuThemes(themeIds: Iterable<TileThemeId>): void {
+  pinnedGpuThemes = new Set<TileThemeId>(['classic', ...themeIds]);
+  evictUnusedGpuThemes();
+}
+
+export function disposeThemeGpuTextures(themeId: TileThemeId): void {
+  const prefix = `${themeId}_`;
+  for (const [key, tex] of faceTextureCache.entries()) {
+    if (key.startsWith(prefix)) {
+      tex.dispose();
+      faceTextureCache.delete(key);
+    }
+  }
+  for (const [key, tex] of normalTextureCache.entries()) {
+    if (key.startsWith(prefix)) {
+      tex.dispose();
+      normalTextureCache.delete(key);
+    }
+  }
+  const backTex = backTextureCache.get(themeId);
+  if (backTex) {
+    backTex.dispose();
+    backTextureCache.delete(themeId);
+  }
+  for (const key of [...dataUrlCache.keys()]) {
+    if (key.startsWith(prefix)) {
+      dataUrlCache.delete(key);
+    }
+  }
+  prewarmStartedThemes.delete(themeId);
+  themeLastUsedAt.delete(themeId);
+
+  for (const cb of evictionListeners) {
+    try {
+      cb(themeId);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function touchGpuTheme(themeId: TileThemeId): void {
+  themeLastUsedAt.set(themeId, Date.now());
+  if (themeLastUsedAt.size > MAX_CACHED_GPU_THEMES) {
+    evictUnusedGpuThemes();
+  }
+}
+
+export function evictUnusedGpuThemes(): void {
+  if (themeLastUsedAt.size <= MAX_CACHED_GPU_THEMES) return;
+  const candidates = [...themeLastUsedAt.entries()]
+    .filter(([id]) => !pinnedGpuThemes.has(id))
+    .sort((a, b) => a[1] - b[1]);
+
+  let currentCount = themeLastUsedAt.size;
+  for (const [id] of candidates) {
+    if (currentCount <= MAX_CACHED_GPU_THEMES) break;
+    disposeThemeGpuTextures(id);
+    currentCount--;
+  }
+}
+
+// Automatically purge cached GPU textures if a community/local theme is deleted
+tileThemeManager.subscribe((ev) => {
+  if (ev.type === 'deleted' && ev.themeId) {
+    disposeThemeGpuTextures(ev.themeId);
+  }
+});
+
+/** Resolves effective theme ID: if a non-classic theme isn't loaded yet, kicks off lazy load & falls back to classic */
+function resolveReadyTheme(themeId: TileThemeId): {
+  effectiveId: TileThemeId;
+  renderer: ThemedTileRenderer | null;
+} {
+  if (!themeId || themeId === 'classic') {
+    return { effectiveId: 'classic', renderer: null };
+  }
+  const renderer = tileThemeManager.getRendererIfReady(themeId);
+  if (renderer) {
+    return { effectiveId: themeId, renderer };
+  }
+  void tileThemeManager.ensureThemeLoaded(themeId);
+  return { effectiveId: 'classic', renderer: null };
+}
 
 const ZH_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
 const WIND_CHAR = ['東', '南', '西', '北'];
@@ -809,14 +895,16 @@ function drawFlower(ctx: CanvasRenderingContext2D, kind: TileKind, bumpMode: boo
 function renderTileCanvas(
   kind: TileKind,
   bumpMode = false,
-  themeId: TileThemeId = 'classic'
+  themeId: TileThemeId = 'classic',
+  explicitRenderer?: ThemedTileRenderer | null
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
 
-  const custom = CUSTOM_THEMES[themeId];
+  const custom =
+    explicitRenderer !== undefined ? explicitRenderer : tileThemeManager.getRendererIfReady(themeId);
   if (custom && kind >= 0) {
     custom.renderFace(ctx, kind, bumpMode);
     return canvas;
@@ -846,11 +934,13 @@ export function getTileFaceTexture(
   kind: TileKind,
   themeId: TileThemeId = 'classic'
 ): THREE.CanvasTexture {
-  const key = `${themeId}_${kind}`;
+  const { effectiveId, renderer } = resolveReadyTheme(themeId);
+  touchGpuTheme(effectiveId);
+  const key = `${effectiveId}_${kind}`;
   const existing = faceTextureCache.get(key);
   if (existing) return existing;
 
-  const canvas = renderTileCanvas(kind, false, themeId);
+  const canvas = renderTileCanvas(kind, false, effectiveId, renderer);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 16;
@@ -866,11 +956,13 @@ export function getTileNormalTexture(
   kind: TileKind,
   themeId: TileThemeId = 'classic'
 ): THREE.CanvasTexture {
-  const key = `${themeId}_${kind}`;
+  const { effectiveId, renderer } = resolveReadyTheme(themeId);
+  touchGpuTheme(effectiveId);
+  const key = `${effectiveId}_${kind}`;
   const existing = normalTextureCache.get(key);
   if (existing) return existing;
 
-  const hiHeight = renderTileCanvas(kind, true, themeId);
+  const hiHeight = renderTileCanvas(kind, true, effectiveId, renderer);
   const smoothed = document.createElement('canvas');
   smoothed.width = 256;
   smoothed.height = 340;
@@ -885,17 +977,18 @@ export function getTileNormalTexture(
 
 /** Returns custom illustrated back texture for themed tile sets (null for classic solid jade back) */
 export function getTileBackTexture(themeId: TileThemeId): THREE.CanvasTexture | null {
-  const custom = CUSTOM_THEMES[themeId];
-  if (!custom) return null;
+  const { effectiveId, renderer } = resolveReadyTheme(themeId);
+  if (!renderer) return null;
+  touchGpuTheme(effectiveId);
 
-  const existing = backTextureCache.get(themeId);
+  const existing = backTextureCache.get(effectiveId);
   if (existing) return existing;
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
-  custom.renderBack(ctx);
+  renderer.renderBack(ctx);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -904,7 +997,7 @@ export function getTileBackTexture(themeId: TileThemeId): THREE.CanvasTexture | 
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
-  backTextureCache.set(themeId, tex);
+  backTextureCache.set(effectiveId, tex);
   return tex;
 }
 
@@ -912,10 +1005,11 @@ export function getTileFaceDataUrl(
   kind: TileKind,
   themeId: TileThemeId = 'classic'
 ): string {
-  const key = `${themeId}_${kind}`;
+  const { effectiveId, renderer } = resolveReadyTheme(themeId);
+  const key = `${effectiveId}_${kind}`;
   const existing = dataUrlCache.get(key);
   if (existing) return existing;
-  const hi = renderTileCanvas(kind, false, themeId);
+  const hi = renderTileCanvas(kind, false, effectiveId, renderer);
   const mini = document.createElement('canvas');
   mini.width = 160;
   mini.height = 212;
@@ -926,14 +1020,100 @@ export function getTileFaceDataUrl(
   return url;
 }
 
+/** Renders a one-off DataURL from a sandbox preview renderer (used in AI Creator Studio before saving) */
+export function renderPreviewTileDataUrl(
+  renderer: ThemedTileRenderer,
+  kind: TileKind | 'back',
+  width = 144,
+  height = 192
+): string {
+  const hi = document.createElement('canvas');
+  hi.width = W;
+  hi.height = H;
+  const hctx = hi.getContext('2d')!;
+  if (kind === 'back') renderer.renderBack(hctx);
+  else renderer.renderFace(hctx, kind, false);
+
+  const mini = document.createElement('canvas');
+  mini.width = width;
+  mini.height = height;
+  const mctx = mini.getContext('2d')!;
+  mctx.drawImage(hi, 0, 0, width, height);
+  return mini.toDataURL('image/png');
+}
+
+const classicPreviewStripCache = new Map<string, string>();
+
+/** Renders a crisp 4-tile thumbnail strip (1-Tiao, 1-Tong, Red Dragon, Solid Custom Back) for the classic theme */
+export function renderClassicPreviewStrip(backColorHex = '#16805f'): string {
+  const key = backColorHex.toLowerCase();
+  const cached = classicPreviewStripCache.get(key);
+  if (cached) return cached;
+
+  const tileW = 72;
+  const tileH = 96;
+  const gap = 6;
+  const pad = 4;
+  const canvas = document.createElement('canvas');
+  canvas.width = pad * 2 + tileW * 4 + gap * 3;
+  canvas.height = pad * 2 + tileH;
+  const ctx = canvas.getContext('2d')!;
+
+  const sampleKinds: Array<TileKind | 'back'> = [18, 9, 31, 'back'];
+  sampleKinds.forEach((item, idx) => {
+    const x = pad + idx * (tileW + gap);
+    const y = pad;
+
+    ctx.save();
+    roundedRectPath(ctx, x, y, tileW, tileH, 8);
+    ctx.clip();
+
+    if (item === 'back') {
+      const grad = ctx.createLinearGradient(x, y, x + tileW, y + tileH);
+      grad.addColorStop(0, backColorHex);
+      grad.addColorStop(1, '#081224');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, y, tileW, tileH);
+      roundedRectPath(ctx, x + 6, y + 6, tileW - 12, tileH - 12, 5);
+      ctx.strokeStyle = 'rgba(255, 245, 215, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else {
+      const hi = renderTileCanvas(item, false, 'classic', null);
+      ctx.drawImage(hi, x, y, tileW, tileH);
+    }
+    ctx.restore();
+
+    ctx.save();
+    roundedRectPath(ctx, x, y, tileW, tileH, 8);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  const webp = canvas.toDataURL('image/webp', 0.84);
+  const url = webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/png');
+  if (classicPreviewStripCache.size > 16) classicPreviewStripCache.clear();
+  classicPreviewStripCache.set(key, url);
+  return url;
+}
+
 const prewarmStartedThemes = new Set<TileThemeId>();
 
 /**
  * Incrementally generates face & normal textures for all 42 tile kinds in a theme during idle slices
- * so first-time discards never stall the main thread.
+ * so first-time discards never stall the main thread. Lazily loads the theme first if needed.
  */
 export function prewarmTileThemeTextures(themeId: TileThemeId = 'classic'): void {
-  if (typeof window === 'undefined' || prewarmStartedThemes.has(themeId)) return;
+  if (typeof window === 'undefined') return;
+  if (themeId !== 'classic' && !tileThemeManager.getRendererIfReady(themeId)) {
+    void tileThemeManager.ensureThemeLoaded(themeId).then((ok) => {
+      if (ok) prewarmTileThemeTextures(themeId);
+    });
+    return;
+  }
+  if (prewarmStartedThemes.has(themeId)) return;
   prewarmStartedThemes.add(themeId);
 
   let nextKind = 0;

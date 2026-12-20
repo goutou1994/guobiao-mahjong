@@ -11,6 +11,7 @@ import { AdvisorPromptModal } from './components/AdvisorPromptModal';
 import { SettlementModal } from './components/SettlementModal';
 import { GrandWinCinema } from './components/GrandWinCinema';
 import { GmDebugModal } from './components/GmDebugModal';
+import { ThemeLibraryModal } from './components/ThemeLibraryModal';
 
 export const App: React.FC = () => {
   const connect = useGameStore((s) => s.connect);
@@ -73,6 +74,7 @@ export const App: React.FC = () => {
       <RecommenderModal />
       <AdvisorPromptModal />
       <GmDebugModal />
+      <ThemeLibraryModal />
       {grandWinCinema && (
         <GrandWinCinema
           payload={grandWinCinema}

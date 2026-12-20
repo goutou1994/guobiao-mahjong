@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import type { TileThemeId } from '@mahjong/shared';
+import { hexColorToNumber, type TileThemeId } from '@mahjong/shared';
+import { tileThemeManager } from './themes/themeManager';
+import { createSceneGraphVfx } from './sceneGraphVfx';
 
 export interface DiscardVfxInstance {
   group: THREE.Group;
@@ -864,6 +866,319 @@ function createKirbyStarDropVfx(x: number, z: number): DiscardVfxInstance {
   };
 }
 
+// ===================== 6. Generic Theme-Tinted VFX (IP-Free for Community Themes) =====================
+
+/** Generic swirling warp vortex tinted to the custom theme's primary & secondary colors (no Doraemon door!) */
+function createThemedPortalVfx(
+  x: number,
+  z: number,
+  primaryHex: number,
+  secondaryHex: number
+): DiscardVfxInstance {
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+
+  const geosToDispose: THREE.BufferGeometry[] = [];
+  const matsToDispose: THREE.Material[] = [];
+
+  // Outer swirling ring
+  const outerGeo = new THREE.RingGeometry(0.46, 0.72, 36);
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: primaryHex,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  geosToDispose.push(outerGeo);
+  matsToDispose.push(outerMat);
+  const outerRing = new THREE.Mesh(outerGeo, outerMat);
+  outerRing.rotation.x = -Math.PI / 2;
+  outerRing.position.y = 0.025;
+  group.add(outerRing);
+
+  // Inner counter-rotating ring
+  const innerGeo = new THREE.RingGeometry(0.18, 0.36, 28);
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: secondaryHex,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  geosToDispose.push(innerGeo);
+  matsToDispose.push(innerMat);
+  const innerRing = new THREE.Mesh(innerGeo, innerMat);
+  innerRing.rotation.x = -Math.PI / 2;
+  innerRing.position.y = 0.028;
+  group.add(innerRing);
+
+  // Soft vertical energy column
+  const beamGeo = new THREE.CylinderGeometry(0.32, 0.56, 1.5, 20, 1, true);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: primaryHex,
+    transparent: true,
+    opacity: 0.32,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  geosToDispose.push(beamGeo);
+  matsToDispose.push(beamMat);
+  const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+  beamMesh.position.y = 0.75;
+  group.add(beamMesh);
+
+  // Center glow pool
+  const glowGeo = new THREE.PlaneGeometry(1.75, 1.75);
+  const glowMat = new THREE.MeshBasicMaterial({
+    map: getSoftHaloTexture(),
+    color: secondaryHex,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  geosToDispose.push(glowGeo);
+  matsToDispose.push(glowMat);
+  const glowMesh = new THREE.Mesh(glowGeo, glowMat);
+  glowMesh.rotation.x = -Math.PI / 2;
+  glowMesh.position.y = 0.02;
+  group.add(glowMesh);
+
+  // 10 rising vortex particles
+  const sparkGeo = new THREE.OctahedronGeometry(0.06, 0);
+  geosToDispose.push(sparkGeo);
+  const sparkMat1 = new THREE.MeshBasicMaterial({
+    color: primaryHex,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const sparkMat2 = new THREE.MeshBasicMaterial({
+    color: secondaryHex,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  matsToDispose.push(sparkMat1, sparkMat2);
+
+  const particles: Array<{ mesh: THREE.Mesh; angle: number; radius: number; speedY: number }> = [];
+  for (let i = 0; i < 10; i++) {
+    const m = new THREE.Mesh(sparkGeo, i % 2 === 0 ? sparkMat1 : sparkMat2);
+    group.add(m);
+    particles.push({
+      mesh: m,
+      angle: (i / 10) * Math.PI * 2,
+      radius: 0.35 + (i % 3) * 0.2,
+      speedY: 0.95 + (i % 4) * 0.28,
+    });
+  }
+
+  return {
+    group,
+    duration: 560,
+    update(rawT, tileObj, clonedMats, baseScale, targetY, targetZ, targetRotX, targetRotZ) {
+      const openCurve = Math.sin(Math.min(1, rawT) * Math.PI);
+      const ringScale = 0.35 + Math.sin(Math.min(1, rawT * 1.15) * (Math.PI / 2)) * 1.1;
+      outerRing.scale.set(ringScale, ringScale, 1);
+      outerRing.rotation.z = rawT * 5.2;
+      outerMat.opacity = openCurve * 0.9;
+
+      innerRing.scale.set(ringScale * 0.95, ringScale * 0.95, 1);
+      innerRing.rotation.z = -rawT * 7.4;
+      innerMat.opacity = openCurve * 0.85;
+
+      beamMesh.scale.set(0.65 + openCurve * 0.55, 0.5 + openCurve * 0.7, 0.65 + openCurve * 0.55);
+      beamMat.opacity = openCurve * 0.32;
+
+      glowMesh.scale.setScalar(0.8 + openCurve * 0.65);
+      glowMat.opacity = openCurve * 0.78;
+
+      sparkMat1.opacity = Math.max(0, 1 - rawT * 1.15);
+      sparkMat2.opacity = Math.max(0, 1 - rawT * 1.15);
+      for (const p of particles) {
+        const a = p.angle + rawT * 4.2;
+        const r = p.radius * (0.7 + rawT * 0.65);
+        p.mesh.position.set(Math.cos(a) * r, 0.08 + p.speedY * rawT, Math.sin(a) * r);
+        p.mesh.rotation.y += 0.18;
+        p.mesh.scale.setScalar(Math.max(0.02, (1 - rawT) * 1.1));
+      }
+
+      // Tile emerges cleanly up and settles out of the vortex
+      const tileT = Math.min(1, rawT / 0.55);
+      const easeOut = 1 - Math.pow(1 - tileT, 3);
+      tileObj.position.y = targetY + (1 - easeOut) * 1.1 + Math.sin(tileT * Math.PI) * 0.15;
+      tileObj.position.z = targetZ;
+      tileObj.scale.setScalar(baseScale * (0.45 + easeOut * 0.55));
+      tileObj.rotation.x = targetRotX;
+      tileObj.rotation.z = targetRotZ;
+      setTileOpacity(clonedMats, Math.min(1, tileT * 2.1));
+    },
+    dispose() {
+      for (const g of geosToDispose) g.dispose();
+      for (const m of matsToDispose) m.dispose();
+    },
+  };
+}
+
+/** Generic theme-colored particle burst & shockwave (for lightning / nature / star presets on custom themes) */
+function createThemedBurstVfx(
+  x: number,
+  z: number,
+  primaryHex: number,
+  secondaryHex: number,
+  style: 'lightning' | 'nature' | 'star'
+): DiscardVfxInstance {
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+
+  const geosToDispose: THREE.BufferGeometry[] = [];
+  const matsToDispose: THREE.Material[] = [];
+
+  const ringGeo = new THREE.RingGeometry(0.32, 0.54, 32);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: primaryHex,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  geosToDispose.push(ringGeo);
+  matsToDispose.push(ringMat);
+  const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+  ringMesh.rotation.x = -Math.PI / 2;
+  ringMesh.position.y = 0.024;
+  group.add(ringMesh);
+
+  const haloGeo = new THREE.PlaneGeometry(1.7, 1.7);
+  const haloMat = new THREE.MeshBasicMaterial({
+    map: getSoftHaloTexture(),
+    color: secondaryHex,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  geosToDispose.push(haloGeo);
+  matsToDispose.push(haloMat);
+  const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+  haloMesh.rotation.x = -Math.PI / 2;
+  haloMesh.position.y = 0.02;
+  group.add(haloMesh);
+
+  // Optional energy bolt for 'lightning' preset
+  let boltGroup: THREE.Group | null = null;
+  let boltMat: THREE.MeshBasicMaterial | null = null;
+  if (style === 'lightning') {
+    boltMat = new THREE.MeshBasicMaterial({
+      color: primaryHex,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    matsToDispose.push(boltMat);
+    const pts = [
+      new THREE.Vector3(-0.3, 4.6, -0.2),
+      new THREE.Vector3(0.25, 3.3, 0.14),
+      new THREE.Vector3(-0.26, 2.0, -0.14),
+      new THREE.Vector3(0.22, 0.9, 0.1),
+      new THREE.Vector3(0, 0.06, 0),
+    ];
+    boltGroup = buildBoltSegments(pts, 0.06, boltMat, geosToDispose);
+    group.add(boltGroup);
+  }
+
+  const pMat1 = new THREE.MeshBasicMaterial({
+    color: primaryHex,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const pMat2 = new THREE.MeshBasicMaterial({
+    color: secondaryHex,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  matsToDispose.push(pMat1, pMat2);
+
+  const pGeo = style === 'star' ? getMiniStarGeometry() : new THREE.OctahedronGeometry(0.075, 0);
+  if (style !== 'star') geosToDispose.push(pGeo);
+
+  const particles: Array<{ mesh: THREE.Mesh; vx: number; vy: number; vz: number }> = [];
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + (i % 2) * 0.18;
+    const spd = style === 'nature' ? 0.65 + (i % 3) * 0.25 : 0.95 + (i % 3) * 0.35;
+    const m = new THREE.Mesh(pGeo, i % 2 === 0 ? pMat1 : pMat2);
+    if (style === 'nature') m.scale.set(0.65, 1.35, 0.35);
+    group.add(m);
+    particles.push({
+      mesh: m,
+      vx: Math.cos(a) * spd,
+      vy: style === 'nature' ? 1.05 + (i % 3) * 0.28 : 0.9 + (i % 4) * 0.3,
+      vz: Math.sin(a) * spd,
+    });
+  }
+
+  return {
+    group,
+    duration: 540,
+    update(rawT, tileObj, clonedMats, baseScale, targetY, targetZ, targetRotX, targetRotZ) {
+      const ringT = Math.min(1, rawT / 0.72);
+      ringMesh.scale.set(0.45 + ringT * 1.75, 0.45 + ringT * 1.75, 1);
+      ringMat.opacity = (1 - ringT) * 0.88;
+
+      haloMesh.scale.setScalar(1.3 - rawT * 0.35);
+      haloMat.opacity = Math.max(0, 1 - rawT * 1.35) * 0.85;
+
+      if (boltGroup && boltMat) {
+        const fade = rawT < 0.45 ? 1 - rawT / 0.45 : 0;
+        boltGroup.visible = fade > 0.01;
+        boltMat.opacity = fade * (0.7 + 0.3 * Math.sin(rawT * 90));
+      }
+
+      const st = Math.min(1, rawT / 0.9);
+      pMat1.opacity = Math.max(0, 1 - st);
+      pMat2.opacity = Math.max(0, 1 - st);
+      for (const sp of particles) {
+        const grav = style === 'nature' ? 0.85 : 1.45;
+        sp.mesh.position.set(
+          sp.vx * st,
+          Math.max(0.04, 0.12 + sp.vy * st - grav * st * st),
+          sp.vz * st
+        );
+        sp.mesh.rotation.x += 0.16;
+        sp.mesh.rotation.y += 0.22;
+        if (style !== 'nature') {
+          sp.mesh.scale.setScalar(Math.max(0.02, (1 - st * 0.85) * 1.0));
+        }
+      }
+
+      const tileT = Math.min(1, rawT / 0.45);
+      const easeOut = 1 - Math.pow(1 - tileT, 3);
+      tileObj.position.y = targetY + (1 - easeOut) * 1.15;
+      tileObj.position.z = targetZ;
+      tileObj.scale.setScalar(baseScale * (style === 'star' ? 0.55 + easeOut * 0.45 : 1 + (1 - easeOut) * 0.12));
+      tileObj.rotation.x = targetRotX;
+      tileObj.rotation.z = targetRotZ;
+      setTileOpacity(clonedMats, Math.min(1, tileT * 2.2));
+    },
+    dispose() {
+      for (const g of geosToDispose) g.dispose();
+      for (const m of matsToDispose) m.dispose();
+    },
+  };
+}
+
 // ===================== Factory Entrypoint =====================
 
 export function createDiscardVfxForTheme(
@@ -871,15 +1186,36 @@ export function createDiscardVfxForTheme(
   x: number,
   z: number
 ): DiscardVfxInstance {
-  switch (tileTheme) {
-    case 'pikachu':
-      return createPikachuLightningVfx(x, z);
-    case 'doraemon':
-      return createDoraemonDoorVfx(x, z);
-    case 'peashooter':
-      return createPeashooterEarthVfx(x, z);
-    case 'kirby':
-      return createKirbyStarDropVfx(x, z);
+  // Built-in 4 official themes keep their bespoke IP 3D animations
+  if (tileTheme === 'pikachu') return createPikachuLightningVfx(x, z);
+  if (tileTheme === 'doraemon') return createDoraemonDoorVfx(x, z);
+  if (tileTheme === 'peashooter') return createPeashooterEarthVfx(x, z);
+  if (tileTheme === 'kirby') return createKirbyStarDropVfx(x, z);
+  if (tileTheme === 'classic') return createClassicVfx(x, z);
+
+  // 1. If the community/local theme defines an AI-authored 3D scene-graph VFX, play it!
+  const customVfx = tileThemeManager.getThemeVfx(tileTheme);
+  if (customVfx) {
+    return createSceneGraphVfx(x, z, customVfx, (svg, svgRef) =>
+      tileThemeManager.resolveThemeVfxImage(tileTheme, svg, svgRef)
+    );
+  }
+
+  // 2. Fallback: generic IP-free VFX tinted to the theme's own colors
+  const meta = tileThemeManager.getThemeMeta(tileTheme);
+  const preset = meta?.vfxPreset ?? 'classic';
+  const primaryHex = meta?.swatch ? hexColorToNumber(meta.swatch, 0xf2cb74) : 0xf2cb74;
+  const secondaryHex = meta?.swatchSecondary
+    ? hexColorToNumber(meta.swatchSecondary, 0x38bdf8)
+    : 0x38bdf8;
+
+  switch (preset) {
+    case 'portal':
+      return createThemedPortalVfx(x, z, primaryHex, secondaryHex);
+    case 'lightning':
+    case 'nature':
+    case 'star':
+      return createThemedBurstVfx(x, z, primaryHex, secondaryHex, preset);
     default:
       return createClassicVfx(x, z);
   }

@@ -13,9 +13,13 @@ import {
   getTileBackTexture,
   getTileFaceTexture,
   getTileNormalTexture,
+  onGpuThemeEvicted,
   prewarmTileThemeTextures,
+  setPinnedGpuThemes,
 } from './tileTextureFactory';
-import { TILE_THEME_MAP, type TileThemeId } from './themes/tileThemeTypes';
+import { hexColorToNumber } from '@mahjong/shared';
+import type { TileThemeId } from './themes/tileThemeTypes';
+import { tileThemeManager } from './themes/themeManager';
 import { createDiscardVfxForTheme, type DiscardVfxInstance } from './DiscardVfxFactory';
 import { soundEngine } from '../audio/soundEngine';
 import {
@@ -489,6 +493,8 @@ export class MahjongTable3D {
   private backCapMatCache = new Map<string, THREE.MeshStandardMaterial>();
   private faceMatCache = new Map<string, THREE.MeshStandardMaterial>();
   private backArtMatCache = new Map<TileThemeId, THREE.MeshStandardMaterial>();
+  private unsubThemeEvents: (() => void) | null = null;
+  private unsubGpuEvict: (() => void) | null = null;
   private tableTheme: TableTheme;
   private tileTheme: TileThemeId;
   private customBackColor: string;
@@ -804,7 +810,29 @@ export class MahjongTable3D {
 
     this.applyAOQuality(this.aoQuality);
     this.precompileDropShaders();
+    setPinnedGpuThemes([initialTileTheme]);
     prewarmTileThemeTextures(initialTileTheme);
+    this.unsubGpuEvict = onGpuThemeEvicted((evictedId) => {
+      this.disposeMaterialsForTheme(evictedId);
+    });
+    this.unsubThemeEvents = tileThemeManager.subscribe((ev) => {
+      if (this.disposed) return;
+      if (ev.type === 'ready' && ev.themeId) {
+        // Purge any fallback materials cached while this theme was loading, then hot-refresh!
+        this.disposeMaterialsForTheme(ev.themeId);
+        if (this.isThemeActiveOnTable(ev.themeId)) {
+          prewarmTileThemeTextures(ev.themeId);
+          if (this.currentState && !this.openingCeremony) {
+            this.rebuildDynamicMeshes();
+          }
+        }
+      } else if (ev.type === 'deleted' && ev.themeId) {
+        this.disposeMaterialsForTheme(ev.themeId);
+        if (this.currentState && !this.openingCeremony) {
+          this.rebuildDynamicMeshes();
+        }
+      }
+    });
     this.bindEvents();
     this.animate();
   }
@@ -1671,13 +1699,48 @@ if ( uTableGroundAO > 0.001 ) {
     return group;
   }
 
+  private isThemeActiveOnTable(themeId: TileThemeId): boolean {
+    if (this.tileTheme === themeId) return true;
+    const players = this.currentState?.players ?? [];
+    return players.some((p) => p?.tileTheme === themeId);
+  }
+
+  private updatePinnedThemes(): void {
+    const active: TileThemeId[] = [this.tileTheme];
+    for (const p of this.currentState?.players ?? []) {
+      if (p?.tileTheme) active.push(p.tileTheme);
+    }
+    setPinnedGpuThemes(active);
+  }
+
+  private disposeMaterialsForTheme(themeId: TileThemeId): void {
+    const ivory = this.ivoryMatCache.get(themeId);
+    if (ivory) {
+      ivory.dispose();
+      this.ivoryMatCache.delete(themeId);
+    }
+    const backArt = this.backArtMatCache.get(themeId);
+    if (backArt) {
+      backArt.dispose();
+      this.backArtMatCache.delete(themeId);
+    }
+    const prefix = `${themeId}_`;
+    for (const [key, mat] of this.faceMatCache.entries()) {
+      if (key.startsWith(prefix)) {
+        mat.dispose();
+        this.faceMatCache.delete(key);
+      }
+    }
+  }
+
   private getIvoryBodyMaterial(tileTheme: TileThemeId): THREE.MeshStandardMaterial {
     let mat = this.ivoryMatCache.get(tileTheme);
     if (!mat) {
-      const meta = TILE_THEME_MAP.get(tileTheme);
+      const meta = tileThemeManager.getThemeMeta(tileTheme);
+      const bodyHex = meta?.bodyColor ? hexColorToNumber(meta.bodyColor, 0xf0e6d2) : 0xf0e6d2;
       mat = this.applyTableGroundAO(
         new THREE.MeshStandardMaterial({
-          color: meta?.bodyColor ?? 0xf0e6d2,
+          color: bodyHex,
           normalMap: getIvoryMicroNormalMap(),
           normalScale: new THREE.Vector2(0.18, 0.18),
           roughness: 0.4,
@@ -1690,10 +1753,10 @@ if ( uTableGroundAO > 0.001 ) {
   }
 
   private getBackCapMaterial(tileTheme: TileThemeId, backColorHex: string): THREE.MeshStandardMaterial {
-    const meta = TILE_THEME_MAP.get(tileTheme);
+    const meta = tileThemeManager.getThemeMeta(tileTheme);
     const colorKey =
-      meta?.backColor !== null && meta?.backColor !== undefined
-        ? `#${meta.backColor.toString(16).padStart(6, '0')}`
+      meta?.backColor && !meta.supportsCustomBackColor
+        ? meta.backColor.toLowerCase()
         : backColorHex.toLowerCase();
 
     let mat = this.backCapMatCache.get(colorKey);
@@ -1764,8 +1827,12 @@ if ( uTableGroundAO > 0.001 ) {
     const state = this.currentState;
     const p = state?.players[seat];
     if (state && state.mySeat !== null && seat === state.mySeat) {
+      // Allow local-only draft themes to preview live on our own 3D seat even in online rooms
+      const effectiveTheme = tileThemeManager.isLocalDraft(this.tileTheme)
+        ? this.tileTheme
+        : (p?.tileTheme ?? this.tileTheme);
       return {
-        tileTheme: p?.tileTheme ?? this.tileTheme,
+        tileTheme: effectiveTheme,
         backColor: p?.customBackColor ?? this.customBackColor,
       };
     }
@@ -1885,6 +1952,7 @@ if ( uTableGroundAO > 0.001 ) {
   public setTileTheme(tileTheme: TileThemeId): void {
     if (this.tileTheme === tileTheme) return;
     this.tileTheme = tileTheme;
+    this.updatePinnedThemes();
     prewarmTileThemeTextures(tileTheme);
     if (this.currentState && !this.openingCeremony) {
       this.rebuildDynamicMeshes();
@@ -2198,6 +2266,7 @@ if ( uTableGroundAO > 0.001 ) {
     }
 
     this.currentState = state;
+    this.updatePinnedThemes();
     // Background-warm any player's tile theme so unseen tile kinds never stall on first discard
     for (const p of state.players) {
       if (p?.tileTheme) prewarmTileThemeTextures(p.tileTheme);
@@ -2694,7 +2763,7 @@ if ( uTableGroundAO > 0.001 ) {
         const isPendingDrop =
           this.pendingDropTileId !== null &&
           entry.tile.id === this.pendingDropTileId &&
-          now - this.pendingDropStartTime < 760;
+          now - this.pendingDropStartTime < 960;
 
         const targetShadowMat = isMatch ? this.contactShadowLiftedMat : this.contactShadowMat;
         let shadowMesh: THREE.Mesh | undefined;
@@ -4098,6 +4167,10 @@ if ( uTableGroundAO > 0.001 ) {
 
   public dispose(): void {
     this.disposed = true;
+    this.unsubThemeEvents?.();
+    this.unsubThemeEvents = null;
+    this.unsubGpuEvict?.();
+    this.unsubGpuEvict = null;
     cancelAnimationFrame(this.rafId);
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointermove', this.onPointerMove);

@@ -1,4 +1,10 @@
-import type { TileKind, TileThemeId } from '@mahjong/shared';
+import {
+  BUILTIN_THEME_CATALOG,
+  hexColorToNumber,
+  type ThemeCatalogItem,
+  type TileKind,
+  type TileThemeId,
+} from '@mahjong/shared';
 
 export type { TileThemeId };
 
@@ -11,62 +17,26 @@ export interface TileThemeMeta {
   swatchSecondary: string;
   /** 3D ivory front body tint hex */
   bodyColor: number;
-  /** 3D back cap base hex (null = follow table theme for classic) */
+  /** 3D back cap base hex (null = follow table theme / customBackColor) */
   backColor: number | null;
 }
 
-export const TILE_THEMES: readonly TileThemeMeta[] = [
-  {
-    id: 'classic',
-    name: '经典国风',
-    shortName: '经典',
-    description: '传统雕刻骨瓷牌面，温润典雅',
-    swatch: '#16805f',
-    swatchSecondary: '#f3ebd8',
-    bodyColor: 0xf0e6d2,
-    backColor: null,
-  },
-  {
-    id: 'pikachu',
-    name: '黄色皮卡丘',
-    shortName: '皮卡丘',
-    description: '宝可梦全套元素：精灵球筒、闪电条、皮卡丘幺鸡与图鉴白板',
-    swatch: '#facc15',
-    swatchSecondary: '#dc2626',
-    bodyColor: 0xfbf3d5,
-    backColor: 0xeab308,
-  },
-  {
-    id: 'doraemon',
-    name: '蓝色哆啦A梦',
-    shortName: '哆啦A梦',
-    description: '秘密道具全套元素：铜锣烧与铃铛筒、竹蜻蜓条、任意门白板',
-    swatch: '#0ea5e9',
-    swatchSecondary: '#ef4444',
-    bodyColor: 0xeef7fc,
-    backColor: 0x0284c7,
-  },
-  {
-    id: 'peashooter',
-    name: '绿色豌豆射手',
-    shortName: '豌豆射手',
-    description: '植物大战僵尸全套元素：向日葵豌豆筒、藤蔓条、坚果墙白板',
-    swatch: '#22c55e',
-    swatchSecondary: '#f59e0b',
-    bodyColor: 0xf0f8ea,
-    backColor: 0x16a34a,
-  },
-  {
-    id: 'kirby',
-    name: '粉色星之卡比',
-    shortName: '星之卡比',
-    description: '梦幻星之国全套元素：传送之星筒、星之杖条、元气番茄红中',
-    swatch: '#f472b6',
-    swatchSecondary: '#fbbf24',
-    bodyColor: 0xfdf0f5,
-    backColor: 0xec4899,
-  },
-];
+export function catalogItemToTileThemeMeta(item: ThemeCatalogItem): TileThemeMeta {
+  return {
+    id: item.id,
+    name: item.name,
+    shortName: item.shortName,
+    description: item.description,
+    swatch: item.swatch,
+    swatchSecondary: item.swatchSecondary,
+    bodyColor: hexColorToNumber(item.bodyColor, 0xf0e6d2),
+    backColor: item.backColor ? hexColorToNumber(item.backColor, 0x16805f) : null,
+  };
+}
+
+export const TILE_THEMES: readonly TileThemeMeta[] = BUILTIN_THEME_CATALOG.map(
+  catalogItemToTileThemeMeta
+);
 
 export const TILE_THEME_MAP: ReadonlyMap<TileThemeId, TileThemeMeta> = new Map(
   TILE_THEMES.map((t) => [t.id, t])

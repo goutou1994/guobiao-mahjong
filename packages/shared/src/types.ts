@@ -1,4 +1,7 @@
 import type { TileInstance, TileKind } from './tiles.js';
+import type { TileThemeId } from './tileThemes.js';
+
+export type { TileThemeId };
 
 /** 0=东, 1=南, 2=西, 3=北 */
 export type Wind = 0 | 1 | 2 | 3;
@@ -7,7 +10,6 @@ export const WIND_NAMES: readonly string[] = ['东', '南', '西', '北'];
 
 export type ScoringMode = 'mcr' | 'simple';
 export type MatchLength = 'single' | 'round' | 'full';
-export type TileThemeId = 'classic' | 'pikachu' | 'doraemon' | 'peashooter' | 'kirby';
 
 export interface RoomConfig {
   enableFlowers: boolean;
