@@ -93,5 +93,5 @@ export const TableCanvas3D: React.FC = () => {
     tableRef.current?.setAOQuality(aoQuality);
   }, [aoQuality]);
 
-  return <div ref={containerRef} className="fixed inset-0 w-full h-full" />;
+  return <div ref={containerRef} className="fixed inset-0 w-full h-full touch-none select-none" />;
 };

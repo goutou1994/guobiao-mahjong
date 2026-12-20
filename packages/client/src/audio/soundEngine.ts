@@ -74,6 +74,25 @@ class MahjongSoundEngine {
     src.start(now);
   }
 
+  public unlock(): void {
+    if (typeof window === 'undefined') return;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        try {
+          this.ctx = new AudioCtx();
+        } catch {
+          return;
+        }
+      }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
   public playSelect(): void {
     this.playClickTone(1350, 0.04, 0.16);
   }

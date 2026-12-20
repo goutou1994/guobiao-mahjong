@@ -8,13 +8,29 @@
   #root {
     width: 100%;
     height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     background-color: #060d1c;
     color: #f4ecda;
     font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
   }
+}
+
+/* Safe-area padding helpers for notched phones & PWA standalone mode */
+.safe-pt {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+.safe-pb {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+.safe-px {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
 }
 
 /* ================= 雀魂风 · 皇家蓝金主题组件样式 ================= */

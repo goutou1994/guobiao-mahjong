@@ -129,8 +129,8 @@ export const SettlementModal: React.FC = () => {
     : null;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#030816]/82 backdrop-blur-md">
-      <div className="relative w-full max-w-4xl max-h-[90vh] rounded-2xl ms-panel flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-4 bg-[#030816]/82 backdrop-blur-md">
+      <div className="relative w-full max-w-4xl max-h-[92dvh] rounded-2xl ms-panel flex flex-col overflow-hidden">
         {/* Decorative spinning golden sunburst glow behind header */}
         {!settlement.isDraw && (
           <div className="pointer-events-none absolute -top-36 left-1/2 -translate-x-1/2 w-[560px] h-[560px] opacity-25">
@@ -160,7 +160,7 @@ export const SettlementModal: React.FC = () => {
         <span className="pointer-events-none absolute bottom-2 right-2 w-5 h-5 border-b-2 border-r-2 border-[#f2cb74]/90 rounded-br-sm z-10" />
 
         {/* Ceremonial Header */}
-        <div className="relative z-10 px-6 py-4 ms-header flex flex-wrap items-center justify-between gap-3">
+        <div className="relative z-10 px-4 py-3 sm:px-6 sm:py-4 ms-header flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-b from-[#fae2a3] to-[#b57e24] flex items-center justify-center shadow-[0_0_20px_rgba(242,203,116,0.45)] border border-[#fff5d6]">
               <Trophy className="w-5 h-5 text-[#1c1205]" />
@@ -217,7 +217,7 @@ export const SettlementModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="relative z-10 flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="relative z-10 flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-4 sm:space-y-5">
           {settlement.isDraw ? (
             <div className="py-10 text-center rounded-2xl ms-card space-y-2">
               <div
@@ -462,7 +462,7 @@ export const SettlementModal: React.FC = () => {
         </div>
 
         {/* Footer Actions */}
-        <div className="relative z-10 px-6 py-4 border-t border-[#d4a955]/25 bg-[#081329]/88 flex items-center justify-end gap-3">
+        <div className="relative z-10 px-4 py-3 sm:px-6 sm:py-4 border-t border-[#d4a955]/25 bg-[#081329]/88 flex items-center justify-end gap-2.5 sm:gap-3">
           {isGmPreview ? (
             <>
               <button

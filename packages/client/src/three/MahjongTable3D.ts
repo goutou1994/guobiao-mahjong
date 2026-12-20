@@ -380,6 +380,10 @@ export class MahjongTable3D {
   private highlightedKind: TileKind | null = null;
   private cameraPreset: CameraPreset = 'standard';
   private curLookAt = new THREE.Vector3(0, -0.2, 2.05);
+  private adaptiveCamPos = new THREE.Vector3().copy(CAMERA_TARGETS.standard.pos);
+  private adaptiveCamLook = new THREE.Vector3().copy(CAMERA_TARGETS.standard.look);
+  private adaptiveTargetFov = 42;
+  private resizeObserver: ResizeObserver | null = null;
   private pendingDropTileId: number | null = null;
   private pendingDropStartTime = 0;
   private lastAnimatedDiscardId: number | null = null;
@@ -387,8 +391,13 @@ export class MahjongTable3D {
   private lastEventSeq = 0;
   private lastEventTimestamp = 0;
 
+  private activePointerId: number | null = null;
   private dragTileId: number | null = null;
+  private dragTileWasSelected = false;
+  private dragStartX = 0;
   private dragStartY = 0;
+  private isTouchScrubbing = false;
+  private dragVisualLift = 0;
   private lastClickTileId: number | null = null;
   private lastClickTime = 0;
 
@@ -421,21 +430,26 @@ export class MahjongTable3D {
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    // Tight near/far (0.5..70) greatly improves depth buffer precision for GTAO contact occlusion
-    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.5, 70);
-    this.camera.position.copy(CAMERA_TARGETS.standard.pos);
-    this.camera.lookAt(CAMERA_TARGETS.standard.look);
+    // Keep near tight (0.5) for GTAO depth precision while far=115 accommodates pulled-back portrait cameras
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.5, 115);
+    this.updateAdaptiveCameraTarget(true);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
     });
+    const isSmallTouch =
+      (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window) &&
+      Math.min(w, h) < 820;
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSmallTouch ? 1.75 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.9;
+    this.renderer.domElement.style.touchAction = 'none';
+    this.renderer.domElement.style.userSelect = 'none';
+    this.renderer.domElement.style.webkitUserSelect = 'none';
     container.appendChild(this.renderer.domElement);
 
     // Postprocessing pipeline with WebGL2 MSAA + Ground Truth Ambient Occlusion (GTAO) + ACES OutputPass
@@ -1622,6 +1636,90 @@ if ( uTableGroundAO > 0.001 ) {
 
   public setCameraPreset(preset: CameraPreset): void {
     this.cameraPreset = preset;
+    this.updateAdaptiveCameraTarget(false);
+  }
+
+  /**
+   * Dynamically adapts camera FOV, distance, and lookAt framing for any screen aspect ratio
+   * (desktop 16:9, tablets 4:3, portrait phones ~9:19.5, short landscape phones ~20:9)
+   * so all 14 local hand tiles, melds, and the full discard table remain visible and tap-friendly.
+   */
+  private updateAdaptiveCameraTarget(snapImmediately: boolean): void {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    const aspect = w / h;
+    const base = CAMERA_TARGETS[this.cameraPreset];
+
+    let targetFov = 42;
+    let distScale = 1.0;
+    const lookOffset = new THREE.Vector3(0, 0, 0);
+
+    // Ensure full local hand (14 tiles + drawn gap + meld shift margin) fits horizontally on narrower viewports
+    const targetHalfW =
+      this.cameraPreset === 'overhead'
+        ? 8.55
+        : this.cameraPreset === 'closeup'
+          ? 6.55
+          : aspect < 0.85
+            ? 6.55
+            : 7.55;
+
+    const viewVec = base.look.clone().sub(base.pos);
+    const viewLen = viewVec.length();
+    const viewDir = viewVec.clone().divideScalar(viewLen);
+    // Reference point at local hand center (z=6.95, y=0.82) for standard/closeup, or table center for overhead
+    const refPoint =
+      this.cameraPreset === 'overhead'
+        ? new THREE.Vector3(0, 0.2, 0.35)
+        : new THREE.Vector3(0, 0.82, 6.95);
+    const baseRefDepth = Math.max(4, refPoint.clone().sub(base.pos).dot(viewDir));
+
+    if (aspect < 1.55) {
+      // Gently widen vertical FOV up to 52 deg on portrait screens without harsh fisheye distortion
+      const narrowT = Math.min(1, Math.max(0, (1.55 - aspect) / 1.05));
+      targetFov = 42 + narrowT * 10;
+      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(targetFov / 2));
+      const requiredDepth = targetHalfW / Math.max(0.08, tanHalfFov * aspect);
+      if (requiredDepth > baseRefDepth) {
+        distScale = 1 + (requiredDepth - baseRefDepth) / viewLen;
+      }
+      distScale = Math.min(2.65, Math.max(1.0, distScale));
+
+      if (aspect < 0.95) {
+        // On portrait screens, pull lookAt slightly toward table center so the square board sits centered
+        // comfortably between the top HUD bar and bottom safe area
+        const portraitT = Math.min(1, (0.95 - aspect) / 0.5);
+        lookOffset.z = this.cameraPreset === 'overhead' ? 0.3 * portraitT : -0.75 * portraitT;
+      }
+    } else if (h < 540) {
+      // Short mobile landscape (e.g. 844x390): give slight vertical breathing room for top toolbar & opponent hand
+      const shortT = Math.min(1, Math.max(0, (540 - h) / 180));
+      targetFov = 42 + shortT * 4.5;
+      distScale = 1 + shortT * 0.08;
+      lookOffset.z = this.cameraPreset === 'overhead' ? 0 : -0.25 * shortT;
+    }
+
+    this.adaptiveTargetFov = targetFov;
+    this.adaptiveCamLook.copy(base.look).add(lookOffset);
+    this.adaptiveCamPos
+      .copy(base.pos)
+      .sub(base.look)
+      .multiplyScalar(distScale)
+      .add(this.adaptiveCamLook);
+
+    // Keep table tiles crystal clear when camera pulls back on portrait phones
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = 0.0115 / Math.max(1, Math.pow(distScale, 0.85));
+    }
+
+    if (snapImmediately) {
+      this.camera.aspect = aspect;
+      this.camera.fov = targetFov;
+      this.camera.position.copy(this.adaptiveCamPos);
+      this.curLookAt.copy(this.adaptiveCamLook);
+      this.camera.lookAt(this.curLookAt);
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   public setAOQuality(quality: AOQuality): void {
@@ -1703,11 +1801,7 @@ if ( uTableGroundAO > 0.001 ) {
     }
 
     // Smoothly elevate/lower local hand tiles via the animation loop
-    for (const h of this.handItems) {
-      const isSel = h.meta.tileId === this.selectedTileId;
-      const isHov = h.meta.tileId === this.hoveredTileId;
-      h.targetY = h.meta.baseY + (isSel ? 0.45 : isHov ? 0.2 : 0);
-    }
+    this.syncHandTargetElevations();
   }
 
   public clearState(): void {
@@ -1719,7 +1813,11 @@ if ( uTableGroundAO > 0.001 ) {
     this.pendingDropTileId = null;
     this.lastEventSeq = 0;
     this.lastEventTimestamp = 0;
+    this.activePointerId = null;
     this.dragTileId = null;
+    this.dragTileWasSelected = false;
+    this.isTouchScrubbing = false;
+    this.dragVisualLift = 0;
     this.selectedTileId = null;
     this.highlightedKind = null;
     this.turnIndicators.forEach((bar) => {
@@ -2872,21 +2970,70 @@ if ( uTableGroundAO > 0.001 ) {
     dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointerup', this.onPointerUp);
+    dom.addEventListener('pointercancel', this.onPointerCancel);
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onResize);
+    window.visualViewport?.addEventListener('resize', this.onResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.onResize());
+      this.resizeObserver.observe(this.container);
+    }
+  }
+
+  private setPointerNDCFromClient(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   }
 
   private updatePointerNDC(e: PointerEvent): void {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.setPointerNDCFromClient(e.clientX, e.clientY);
   }
 
-  private raycastAll(): InteractiveTileMeta | null {
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-    const handHits = this.raycaster.intersectObjects(this.handPickMeshes, false);
-    if (handHits.length > 0) {
-      return handHits[0].object.userData as InteractiveTileMeta;
+  private raycastHandAt(clientX: number, clientY: number, withTouchTolerance = false): InteractiveTileMeta | null {
+    const tryPoint = (cx: number, cy: number): InteractiveTileMeta | null => {
+      this.setPointerNDCFromClient(cx, cy);
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const handHits = this.raycaster.intersectObjects(this.handPickMeshes, false);
+      if (handHits.length > 0) {
+        return handHits[0].object.userData as InteractiveTileMeta;
+      }
+      return null;
+    };
+
+    const exact = tryPoint(clientX, clientY);
+    if (exact || !withTouchTolerance) return exact;
+
+    // Gentle finger-size tolerance on touch screens so edge taps near small portrait tiles still hit cleanly
+    const offsets: Array<[number, number]> = [
+      [0, -10],
+      [0, 10],
+      [-8, 0],
+      [8, 0],
+    ];
+    for (const [ox, oy] of offsets) {
+      const hit = tryPoint(clientX + ox, clientY + oy);
+      if (hit) return hit;
     }
+    this.setPointerNDCFromClient(clientX, clientY);
+    return null;
+  }
+
+  private raycastAll(e?: PointerEvent): InteractiveTileMeta | null {
+    const isTouch = e?.pointerType === 'touch';
+    if (e) {
+      const handHit = this.raycastHandAt(e.clientX, e.clientY, isTouch);
+      if (handHit) return handHit;
+      this.setPointerNDCFromClient(e.clientX, e.clientY);
+    } else {
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const handHits = this.raycaster.intersectObjects(this.handPickMeshes, false);
+      if (handHits.length > 0) {
+        return handHits[0].object.userData as InteractiveTileMeta;
+      }
+    }
+    this.raycaster.setFromCamera(this.pointer, this.camera);
     const tableHits = this.raycaster.intersectObjects(this.tablePickMeshes, false);
     if (tableHits.length > 0) {
       return tableHits[0].object.userData as InteractiveTileMeta;
@@ -2894,20 +3041,68 @@ if ( uTableGroundAO > 0.001 ) {
     return null;
   }
 
+  private syncHandTargetElevations(): void {
+    for (const h of this.handItems) {
+      const isSel = h.meta.tileId === this.selectedTileId;
+      const isHov = h.meta.tileId === this.hoveredTileId;
+      const isDragging = this.dragTileId !== null && h.meta.tileId === this.dragTileId;
+      const baseLift = isSel ? 0.48 : isHov ? 0.22 : 0;
+      const dragLift = isDragging ? this.dragVisualLift : 0;
+      h.targetY = h.meta.baseY + Math.max(baseLift, dragLift);
+    }
+  }
+
   private onPointerMove = (e: PointerEvent): void => {
     if (this.openingCeremony) return;
+
+    // Touch / Pen drag-to-discard & horizontal slide-to-select across hand tiles
+    if (e.pointerType !== 'mouse') {
+      if (e.pointerId !== this.activePointerId || this.dragTileId === null) return;
+      const dx = e.clientX - this.dragStartX;
+      const dy = this.dragStartY - e.clientY; // positive = dragging upward
+      const canDiscard = Boolean(this.currentState?.availableActions.canDiscard);
+
+      if (dy > 16 && dy > Math.abs(dx) * 0.85 && canDiscard) {
+        // Player is flicking/dragging the tile UP to discard -> live physical lift feedback
+        this.isTouchScrubbing = false;
+        this.dragVisualLift = Math.min(1.25, 0.45 + (dy - 16) * 0.014);
+        this.syncHandTargetElevations();
+        return;
+      }
+
+      this.dragVisualLift = 0;
+      if (Math.abs(dx) > 10 && dy < 26) {
+        this.isTouchScrubbing = true;
+        const hit = this.raycastHandAt(e.clientX, e.clientY, true);
+        if (hit && hit.tileId !== undefined && hit.tileId !== this.dragTileId) {
+          this.dragTileId = hit.tileId;
+          this.dragTileWasSelected = false;
+          this.dragStartY = e.clientY;
+          this.callbacks.onSelectTile(hit.tileId);
+          this.callbacks.onHoverKind(hit.tileKind);
+        }
+      }
+      this.syncHandTargetElevations();
+      return;
+    }
+
+    // Desktop mouse hover + optional upward drag lift feedback
     this.updatePointerNDC(e);
-    const hit = this.raycastAll();
+    if (this.dragTileId !== null && e.pointerId === this.activePointerId) {
+      const dy = this.dragStartY - e.clientY;
+      const canDiscard = Boolean(this.currentState?.availableActions.canDiscard);
+      this.dragVisualLift = dy > 14 && canDiscard ? Math.min(1.2, 0.45 + (dy - 14) * 0.014) : 0;
+      this.syncHandTargetElevations();
+      return;
+    }
+
+    const hit = this.raycastAll(e);
 
     if (hit && hit.role === 'hand' && hit.tileId !== undefined) {
       this.renderer.domElement.style.cursor = 'pointer';
       if (this.hoveredTileId !== hit.tileId) {
         this.hoveredTileId = hit.tileId;
-        for (const h of this.handItems) {
-          const isSel = h.meta.tileId === this.selectedTileId;
-          const isHov = h.meta.tileId === this.hoveredTileId;
-          h.targetY = h.meta.baseY + (isSel ? 0.48 : isHov ? 0.22 : 0);
-        }
+        this.syncHandTargetElevations();
       }
       this.callbacks.onHoverKind(hit.tileKind);
     } else if (hit && hit.role === 'table') {
@@ -2924,36 +3119,89 @@ if ( uTableGroundAO > 0.001 ) {
   private clearHandHover(): void {
     if (this.hoveredTileId !== null) {
       this.hoveredTileId = null;
-      for (const h of this.handItems) {
-        const isSel = h.meta.tileId === this.selectedTileId;
-        h.targetY = h.meta.baseY + (isSel ? 0.48 : 0);
-      }
+      this.syncHandTargetElevations();
     }
   }
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0 || this.openingCeremony) return;
+    if (this.openingCeremony) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (this.activePointerId !== null) return;
+
+    soundEngine.unlock();
+    this.activePointerId = e.pointerId;
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
+    }
+
     this.updatePointerNDC(e);
-    const hit = this.raycastAll();
+    const hit = this.raycastAll(e);
     if (hit && hit.role === 'hand' && hit.tileId !== undefined) {
       this.dragTileId = hit.tileId;
+      this.dragTileWasSelected = this.selectedTileId === hit.tileId;
+      this.dragStartX = e.clientX;
       this.dragStartY = e.clientY;
+      this.isTouchScrubbing = false;
+      this.dragVisualLift = 0;
+      if (e.pointerType !== 'mouse') {
+        this.callbacks.onHoverKind(hit.tileKind);
+      }
+    } else if (hit && hit.role === 'table') {
+      this.dragTileId = null;
+      this.dragTileWasSelected = false;
+      this.callbacks.onSelectTile(null);
+      if (e.pointerType !== 'mouse') {
+        // On touch, tapping a river/meld tile highlights all identical visible tiles!
+        this.callbacks.onHoverKind(hit.tileKind);
+      }
     } else {
       this.dragTileId = null;
+      this.dragTileWasSelected = false;
       this.callbacks.onSelectTile(null);
+      if (e.pointerType !== 'mouse') {
+        this.callbacks.onHoverKind(null);
+      }
     }
   };
 
   private onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerId !== this.activePointerId) return;
+    this.activePointerId = null;
+    try {
+      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) {
+        this.renderer.domElement.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
     if (this.dragTileId === null) return;
     const tileId = this.dragTileId;
+    const wasSelected = this.dragTileWasSelected;
+    const wasScrubbing = this.isTouchScrubbing;
     const deltaY = this.dragStartY - e.clientY;
     this.dragTileId = null;
+    this.dragTileWasSelected = false;
+    this.isTouchScrubbing = false;
+    this.dragVisualLift = 0;
+    this.syncHandTargetElevations();
 
     const canDiscard = Boolean(this.currentState?.availableActions.canDiscard);
 
-    if (deltaY > 36 && canDiscard) {
+    // Flick / drag upward to discard
+    if (deltaY > 34 && canDiscard) {
+      if (e.pointerType !== 'mouse') this.callbacks.onHoverKind(null);
       this.callbacks.onDiscardTile(tileId);
+      return;
+    }
+
+    // If the user scrubbed horizontally across hand tiles on touch, keep the final tile selected
+    // without accidentally discarding it on release
+    if (wasScrubbing) {
+      if (e.pointerType !== 'mouse') this.callbacks.onHoverKind(null);
+      this.callbacks.onSelectTile(tileId);
       return;
     }
 
@@ -2962,11 +3210,23 @@ if ( uTableGroundAO > 0.001 ) {
     this.lastClickTileId = tileId;
     this.lastClickTime = now;
 
-    if ((this.selectedTileId === tileId || isDoubleClick) && canDiscard) {
+    if ((wasSelected || isDoubleClick) && canDiscard) {
+      if (e.pointerType !== 'mouse') this.callbacks.onHoverKind(null);
       this.callbacks.onDiscardTile(tileId);
     } else {
+      if (e.pointerType !== 'mouse') this.callbacks.onHoverKind(null);
       this.callbacks.onSelectTile(tileId);
     }
+  };
+
+  private onPointerCancel = (e: PointerEvent): void => {
+    if (e.pointerId !== this.activePointerId) return;
+    this.activePointerId = null;
+    this.dragTileId = null;
+    this.dragTileWasSelected = false;
+    this.isTouchScrubbing = false;
+    this.dragVisualLift = 0;
+    this.syncHandTargetElevations();
   };
 
   private onResize = (): void => {
@@ -2974,7 +3234,13 @@ if ( uTableGroundAO > 0.001 ) {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
     this.camera.aspect = w / h;
+    this.updateAdaptiveCameraTarget(false);
+    this.camera.fov = this.adaptiveTargetFov;
     this.camera.updateProjectionMatrix();
+    const isSmallTouch =
+      (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window) &&
+      Math.min(w, h) < 820;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSmallTouch ? 1.75 : 2));
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);
@@ -2988,10 +3254,13 @@ if ( uTableGroundAO > 0.001 ) {
 
     const now = performance.now();
 
-    // Smooth camera preset transition
-    const camTarget = CAMERA_TARGETS[this.cameraPreset];
-    this.camera.position.lerp(camTarget.pos, 0.08);
-    this.curLookAt.lerp(camTarget.look, 0.08);
+    // Smooth adaptive camera preset & viewport transition
+    this.camera.position.lerp(this.adaptiveCamPos, 0.1);
+    this.curLookAt.lerp(this.adaptiveCamLook, 0.1);
+    if (Math.abs(this.camera.fov - this.adaptiveTargetFov) > 0.05) {
+      this.camera.fov += (this.adaptiveTargetFov - this.camera.fov) * 0.12;
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.lookAt(this.curLookAt);
 
     // Opening ceremony (dice -> sequential wall-to-hand dealing -> flowers & upright sort)
@@ -3144,7 +3413,12 @@ if ( uTableGroundAO > 0.001 ) {
     dom.removeEventListener('pointermove', this.onPointerMove);
     dom.removeEventListener('pointerdown', this.onPointerDown);
     dom.removeEventListener('pointerup', this.onPointerUp);
+    dom.removeEventListener('pointercancel', this.onPointerCancel);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onResize);
+    window.visualViewport?.removeEventListener('resize', this.onResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.cleanupActiveDrop(false);
     this.compassTex?.dispose();
     this.envRT.dispose();

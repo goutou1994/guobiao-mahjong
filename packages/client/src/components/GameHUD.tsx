@@ -8,11 +8,15 @@ import {
   Contrast,
   Copy,
   Crown,
+  Download,
   Eye,
   LogOut,
+  Maximize2,
+  Minimize2,
   Palette,
   PauseCircle,
   PlayCircle,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   UserPlus,
@@ -35,6 +39,8 @@ import {
   type TableTheme,
 } from '../store/gameStore';
 import { useHandAnalysis } from '../hooks/useHandAnalysis';
+import { useFullscreen } from '../hooks/useFullscreen';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import { TILE_THEMES, TILE_THEME_MAP } from '../three/themes/tileThemeTypes';
 import { processAvatarFile } from '../utils/avatarUpload';
 import { ActionCallout } from './ActionCallout';
@@ -80,6 +86,7 @@ export const GameHUD: React.FC = () => {
   const volume = useGameStore((s) => s.volume);
   const setVolume = useGameStore((s) => s.setVolume);
   const toggleAutoPlay = useGameStore((s) => s.toggleAutoPlay);
+  const sendAction = useGameStore((s) => s.sendAction);
   const returnLobby = useGameStore((s) => s.returnLobby);
   const takeOverBot = useGameStore((s) => s.takeOverBot);
   const startOfflineGame = useGameStore((s) => s.startOfflineGame);
@@ -99,8 +106,11 @@ export const GameHUD: React.FC = () => {
   const toast = useGameStore((s) => s.toast);
 
   const { analysis, visibleCounts } = useHandAnalysis();
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
+  const { canInstall, promptInstall } = usePwaInstall();
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
   const [showTileThemeMenu, setShowTileThemeMenu] = useState(false);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showEndMatchConfirm, setShowEndMatchConfirm] = useState(false);
   const [spectatorName, setSpectatorName] = useState(
     () => playerName || `牌友${Math.floor(Math.random() * 90 + 10)}`
@@ -177,6 +187,26 @@ export const GameHUD: React.FC = () => {
     setTheme(next);
   };
 
+  const handleToggleFullscreen = async () => {
+    const res = await toggleFullscreen();
+    if (!res.ok) {
+      if (res.reason === 'standalone') {
+        showToast('当前已处于应用全屏模式');
+      } else if (res.reason === 'unsupported') {
+        showToast('当前浏览器暂不支持网页全屏，请点击菜单「添加到主屏幕」以全屏运行');
+      } else {
+        showToast('切换全屏失败，请重试');
+      }
+    }
+  };
+
+  const handleInstallPwa = async () => {
+    const outcome = await promptInstall();
+    if (outcome === 'accepted') {
+      showToast('正在安装「国标麻将3D」到您的设备...');
+    }
+  };
+
   const cycleAO = () => {
     const next = AO_CYCLE[(AO_CYCLE.indexOf(aoQuality) + 1) % AO_CYCLE.length];
     setAoQuality(next);
@@ -189,9 +219,14 @@ export const GameHUD: React.FC = () => {
     );
   };
 
+  const selectedTileObj =
+    selectedTileId !== null && me?.hand
+      ? me.hand.find((t) => t.id === selectedTileId) ?? null
+      : null;
+
   let activeFocusKind = hoveredTileKind;
-  if (activeFocusKind === null && selectedTileId !== null && me?.hand) {
-    activeFocusKind = me.hand.find((t) => t.id === selectedTileId)?.kind ?? null;
+  if (activeFocusKind === null && selectedTileObj) {
+    activeFocusKind = selectedTileObj.kind;
   }
 
   const getSeatByRel = (rel: number): PlayerView | null => {
@@ -209,23 +244,23 @@ export const GameHUD: React.FC = () => {
 
     return (
       <div
-        className={`fixed z-20 ${posClass} px-3 py-2 rounded-2xl transition-all duration-300 ${
+        className={`fixed z-20 ${posClass} px-2 py-1 sm:px-3 sm:py-2 rounded-xl sm:rounded-2xl transition-all duration-300 ${
           isActiveTurn
             ? 'ms-card-active ring-2 ring-[#f3cf77]/55 shadow-[0_0_24px_rgba(232,188,92,0.35)]'
             : 'ms-panel-soft'
         }`}
       >
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2.5">
           {/* 雀魂风镀金肖像徽章 */}
           <div
             onClick={() => isSelf && avatarInputRef.current?.click()}
             title={isSelf ? '点击更换你的头像' : p.name}
-            className={`relative w-12 h-12 rounded-xl shrink-0 ${
+            className={`relative w-8 h-8 sm:w-12 sm:h-12 rounded-lg sm:rounded-xl shrink-0 ${
               isSelf ? 'cursor-pointer group' : ''
             }`}
           >
             <div
-              className={`w-full h-full rounded-xl overflow-hidden flex items-center justify-center font-bold text-sm border-2 ${
+              className={`w-full h-full rounded-lg sm:rounded-xl overflow-hidden flex items-center justify-center font-bold text-xs sm:text-sm border-2 ${
                 isActiveTurn
                   ? 'border-[#fae2a3] shadow-[0_0_14px_rgba(245,205,112,0.55)]'
                   : isDealer
@@ -242,15 +277,15 @@ export const GameHUD: React.FC = () => {
               {p.avatar ? (
                 <img src={p.avatar} alt={p.name} className="w-full h-full object-cover" />
               ) : p.isBot ? (
-                <Bot className="w-5 h-5" />
+                <Bot className="w-4 h-4 sm:w-5 sm:h-5" />
               ) : (
-                <span className="text-base">{p.name.slice(0, 1)}</span>
+                <span className="text-xs sm:text-base">{p.name.slice(0, 1)}</span>
               )}
             </div>
 
             {/* 门风金边角标 */}
             <span
-              className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-md text-[10px] font-black flex items-center justify-center shadow border ${
+              className={`absolute -bottom-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 rounded sm:rounded-md text-[9px] sm:text-[10px] font-black flex items-center justify-center shadow border ${
                 isDealer
                   ? 'bg-gradient-to-b from-[#dc2626] to-[#991b1b] text-[#fff4d4] border-[#f5d07a]'
                   : 'bg-[#0d1f42] text-[#f2cf7c] border-[#d4a955]/70'
@@ -261,38 +296,38 @@ export const GameHUD: React.FC = () => {
             </span>
 
             {isSelf && (
-              <div className="absolute inset-0 rounded-xl bg-[#050d1e]/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                <Upload className="w-4 h-4 text-[#fae2a3]" />
+              <div className="absolute inset-0 rounded-lg sm:rounded-xl bg-[#050d1e]/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                <Upload className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#fae2a3]" />
               </div>
             )}
           </div>
 
           <div className="min-w-0">
-            <div className="flex items-center gap-1 text-xs font-bold text-[#fff7e2]">
-              <span className="truncate max-w-[86px]">{p.name}</span>
+            <div className="flex items-center gap-1 text-[10px] sm:text-xs font-bold text-[#fff7e2]">
+              <span className="truncate max-w-[52px] sm:max-w-[86px]">{p.name}</span>
               {isDealer && (
-                <span className="px-1 py-0.2 rounded bg-red-700/90 border border-[#f5d07a]/60 text-[9px] text-[#fff4d4] font-black">
+                <span className="px-1 py-0.2 rounded bg-red-700/90 border border-[#f5d07a]/60 text-[8px] sm:text-[9px] text-[#fff4d4] font-black">
                   庄
                 </span>
               )}
-              {p.isHost && !isDealer && <Crown className="w-3 h-3 text-[#f5cf72] shrink-0" />}
-              {p.isBot && <Bot className="w-3 h-3 text-[#8bb6f7] shrink-0" />}
+              {p.isHost && !isDealer && <Crown className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#f5cf72] shrink-0" />}
+              {p.isBot && <Bot className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#8bb6f7] shrink-0 hidden sm:inline" />}
             </div>
 
-            <div className="flex items-center gap-2 text-[11px] mt-0.5">
-              <span className="font-mono font-extrabold text-[#f5d588]">{p.score} 分</span>
+            <div className="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] mt-0.5">
+              <span className="font-mono font-extrabold text-[#f5d588]">{p.score}分</span>
               {p.flowers.length > 0 && (
-                <span className="text-rose-300 text-[10px] font-semibold">
+                <span className="text-rose-300 text-[9px] sm:text-[10px] font-semibold">
                   花×{p.flowers.length}
                 </span>
               )}
               {p.autoPlay && (
-                <span className="px-1.5 rounded bg-[#d9a84e]/25 border border-[#e5c176]/40 text-[#fae2a3] text-[10px]">
+                <span className="px-1 sm:px-1.5 rounded bg-[#d9a84e]/25 border border-[#e5c176]/40 text-[#fae2a3] text-[9px] sm:text-[10px]">
                   托管
                 </span>
               )}
               {!p.connected && !p.isBot && (
-                <span className="px-1.5 rounded bg-rose-900/70 border border-rose-400/40 text-rose-200 text-[10px]">
+                <span className="px-1 sm:px-1.5 rounded bg-rose-900/70 border border-rose-400/40 text-rose-200 text-[9px] sm:text-[10px]">
                   离线
                 </span>
               )}
@@ -304,7 +339,7 @@ export const GameHUD: React.FC = () => {
               type="button"
               onClick={() => takeOverBot(p.seat, spectatorName)}
               title={`顶替 ${p.name} 加入当前牌局`}
-              className="ml-1 px-2 py-1 rounded-lg ms-btn-gold text-[11px] font-extrabold flex items-center gap-1 shrink-0"
+              className="ml-0.5 sm:ml-1 px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-lg ms-btn-gold text-[10px] sm:text-[11px] font-extrabold flex items-center gap-1 shrink-0"
             >
               <UserPlus className="w-3 h-3" />
               <span>顶替</span>
@@ -313,7 +348,7 @@ export const GameHUD: React.FC = () => {
 
           {isActiveTurn && remainingSec !== null && (
             <div
-              className={`ml-1 w-8 h-8 rounded-full flex items-center justify-center text-xs font-black border-2 ${
+              className={`ml-0.5 sm:ml-1 w-6 h-6 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-black border-2 shrink-0 ${
                 remainingSec <= 5
                   ? 'bg-rose-950/90 border-rose-400 text-rose-200 animate-pulse'
                   : 'bg-[#0b1b3a] border-[#f2cb74] text-[#fae2a3] shadow-[0_0_10px_rgba(242,203,116,0.4)]'
@@ -342,31 +377,32 @@ export const GameHUD: React.FC = () => {
       />
 
       {/* 雀魂风顶部皇家蓝金工具栏 */}
-      <div className="fixed top-0 inset-x-0 z-30 px-3 py-2 flex items-center justify-between gap-2 bg-gradient-to-b from-[#071228]/95 via-[#091733]/80 to-transparent border-b border-[#d4a955]/20 pointer-events-none">
+      <div className="fixed top-0 inset-x-0 z-30 safe-pt safe-px pb-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2 bg-gradient-to-b from-[#071228]/95 via-[#091733]/80 to-transparent border-b border-[#d4a955]/20 pointer-events-none">
         {/* Left: Match Status Pill */}
-        <div className="flex items-center gap-2 pointer-events-auto">
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto min-w-0">
           {isPlaying && (
-            <div className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl ms-panel-soft text-xs">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-xl ms-panel-soft text-[11px] sm:text-xs whitespace-nowrap">
               <span
-                className="font-black text-sm ms-title-gold"
+                className="font-black text-xs sm:text-sm ms-title-gold"
                 style={{ fontFamily: '"KaiTi", "STKaiti", serif' }}
               >
-                {WIND_NAMES[gameState.prevalentWind]}风圈
+                {WIND_NAMES[gameState.prevalentWind]}风
+                <span className="hidden sm:inline">圈</span>
               </span>
-              <span className="text-[#d4a955]/45">◆</span>
+              <span className="text-[#d4a955]/45 hidden sm:inline">◆</span>
               <span className="text-[#f3e7ca] font-semibold">
-                第 {gameState.roundNumber}/{gameState.totalRounds} 盘
+                {gameState.roundNumber}/{gameState.totalRounds}盘
               </span>
               <span className="text-[#d4a955]/45">|</span>
-              <span className="text-[#fae2a3] font-bold">余牌 {gameState.wallRemaining}</span>
-              <span className="hidden lg:inline text-[#d4a955]/45">|</span>
-              <span className="hidden lg:inline text-[11px] text-[#9bb6de]">
+              <span className="text-[#fae2a3] font-bold">余{gameState.wallRemaining}</span>
+              <span className="hidden xl:inline text-[#d4a955]/45">|</span>
+              <span className="hidden xl:inline text-[11px] text-[#9bb6de]">
                 {gameState.config.scoringMode === 'mcr' ? '国标标准' : '普通包铳'} · 8番起和(不含花)
               </span>
               {offlineMode && (
                 <>
-                  <span className="text-[#d4a955]/45">|</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold">
+                  <span className="hidden md:inline text-[#d4a955]/45">|</span>
+                  <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold">
                     <WifiOff className="w-3 h-3" />
                     离线单机 · 不限时
                   </span>
@@ -376,8 +412,274 @@ export const GameHUD: React.FC = () => {
           )}
         </div>
 
-        {/* Right: Beginner Helpers, Style Switcher & Controls */}
-        <div className="flex items-center gap-1.5 flex-wrap justify-end pointer-events-auto">
+        {/* Right: Mobile Compact Single-Row Controls (< lg) */}
+        <div className="flex lg:hidden items-center gap-1 sm:gap-1.5 shrink-0 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => setShowFanCatalog(true)}
+            title="81番图鉴"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl ms-btn-navy text-[11px] font-bold"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#f2cb74]" />
+            <span className="hidden xs:inline sm:inline">图鉴</span>
+          </button>
+
+          {isPlaying && mySeat !== null && gameState.config.enableRecommender && (
+            <button
+              type="button"
+              onClick={() => setShowRecommender(true)}
+              title="牌型推荐"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl ms-btn-navy text-[11px] font-bold"
+            >
+              <Compass className="w-3.5 h-3.5 text-[#6ee7b7]" />
+              <span className="hidden sm:inline">推荐</span>
+            </button>
+          )}
+
+          {isPlaying && mySeat !== null && (
+            <button
+              type="button"
+              onClick={() => toggleAutoPlay()}
+              title={me?.autoPlay ? '取消托管' : '托管'}
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-[11px] font-bold ${
+                me?.autoPlay ? 'ms-btn-gold' : 'ms-btn-navy'
+              }`}
+            >
+              {me?.autoPlay ? (
+                <PauseCircle className="w-3.5 h-3.5" />
+              ) : (
+                <PlayCircle className="w-3.5 h-3.5 text-[#f2cb74]" />
+              )}
+              <span className="hidden sm:inline">{me?.autoPlay ? '取消' : '托管'}</span>
+            </button>
+          )}
+
+          {/* Always-visible Fullscreen button on mobile */}
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            title={isFullscreen ? '退出全屏' : '全屏显示'}
+            className="inline-flex items-center justify-center p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl ms-btn-navy text-[11px] font-bold"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5 text-[#fae2a3]" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 text-[#f2cb74]" />
+            )}
+          </button>
+
+          {/* Mobile Settings / More Drawer Trigger */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowMobileMenu((v) => !v)}
+              title="更多功能与设置"
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-[11px] font-bold ${
+                showMobileMenu ? 'ms-btn-gold' : 'ms-btn-navy'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">更多</span>
+            </button>
+
+            {showMobileMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-40 bg-black/35"
+                  onClick={() => setShowMobileMenu(false)}
+                />
+                <div className="absolute right-0 mt-2 w-64 max-h-[78dvh] overflow-y-auto p-2.5 rounded-2xl ms-panel z-50 space-y-2 text-xs">
+                  {canInstall && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileMenu(false);
+                        handleInstallPwa();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl ms-btn-gold font-extrabold flex items-center justify-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>安装为桌面应用 (PWA)</span>
+                    </button>
+                  )}
+
+                  {isPlaying && mySeat !== null && gameState.config.enableAdvisorPrompt && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileMenu(false);
+                          handleQuickCopyPrompt();
+                        }}
+                        className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl ms-btn-navy font-bold"
+                      >
+                        <Copy className="w-3.5 h-3.5 text-[#7dd3fc]" />
+                        <span>复制军师</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileMenu(false);
+                          setShowPromptModal(true);
+                        }}
+                        className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl ms-btn-navy font-bold"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-[#f2cb74]" />
+                        <span>预览提示词</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {gameState.gmMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileMenu(false);
+                        setShowGmModal(true);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-gradient-to-b from-rose-600 to-rose-900 border border-[#fae2a3]/80 text-[#fff6e0] font-black"
+                    >
+                      <Wrench className="w-3.5 h-3.5 text-[#fae2a3]" />
+                      <span>GM 调试台</span>
+                    </button>
+                  )}
+
+                  {/* Quick 3D Visual Controls */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={cycleCamera}
+                      className="flex flex-col items-center gap-1 px-2 py-2 rounded-xl ms-btn-navy text-[10px] font-semibold"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[#f2cb74]" />
+                      <span>{CAMERA_LABELS[cameraPreset]}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cycleTheme}
+                      className="flex flex-col items-center gap-1 px-2 py-2 rounded-xl ms-btn-navy text-[10px] font-semibold"
+                    >
+                      <Palette className="w-3.5 h-3.5 text-[#f2cb74]" />
+                      <span>{THEME_LABELS[theme]}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cycleAO}
+                      className="flex flex-col items-center gap-1 px-2 py-2 rounded-xl ms-btn-navy text-[10px] font-semibold"
+                    >
+                      <Contrast
+                        className={`w-3.5 h-3.5 ${
+                          aoQuality === 'off' ? 'text-slate-400' : 'text-[#f2cb74]'
+                        }`}
+                      />
+                      <span>{AO_LABELS[aoQuality]}</span>
+                    </button>
+                  </div>
+
+                  {/* Sound Controls */}
+                  <div className="flex items-center gap-2 px-2.5 py-2 rounded-xl ms-card">
+                    <button
+                      type="button"
+                      onClick={() => setMuted(!muted)}
+                      className="text-[#f2cb74] shrink-0"
+                    >
+                      {muted ? (
+                        <VolumeX className="w-4 h-4 text-rose-400" />
+                      ) : (
+                        <Volume2 className="w-4 h-4 text-[#f2cb74]" />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={muted ? 0 : volume}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (muted && v > 0) setMuted(false);
+                        setVolume(v);
+                      }}
+                      className="flex-1 accent-[#e5bd66] cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Personal Tile Style Picker */}
+                  <div className="p-2 rounded-xl ms-card space-y-1.5">
+                    <div className="text-[10px] font-bold text-[#f3d68f]">我的麻将风格</div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {TILE_THEMES.map((t) => {
+                        const active = tileTheme === t.id;
+                        const swatchBg =
+                          t.id === 'classic'
+                            ? `linear-gradient(135deg, ${customBackColor} 55%, ${t.swatchSecondary} 55%)`
+                            : `linear-gradient(135deg, ${t.swatch} 50%, ${t.swatchSecondary} 50%)`;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              setTileTheme(t.id);
+                              showToast(`已切换麻将风格：${t.name}`);
+                            }}
+                            className={`px-2 py-1.5 rounded-lg text-left flex items-center gap-1.5 text-[11px] font-bold ${
+                              active
+                                ? 'bg-[#1e3f7d]/90 border border-[#f2cb74]/80 text-[#fff6e0]'
+                                : 'bg-[#081329]/70 border border-transparent text-[#b8cef0]'
+                            }`}
+                          >
+                            <span
+                              className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/50"
+                              style={{ background: swatchBg }}
+                            />
+                            <span className="truncate">
+                              {t.id === 'classic' ? '原版' : t.shortName}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {tileTheme === 'classic' && (
+                      <div className="pt-1.5 flex items-center justify-between gap-1">
+                        {CLASSIC_BACK_PRESETS.map((preset) => (
+                          <button
+                            key={preset.hex}
+                            type="button"
+                            title={preset.name}
+                            onClick={() => setCustomBackColor(preset.hex)}
+                            className={`w-5 h-5 rounded-full border ${
+                              customBackColor.toLowerCase() === preset.hex.toLowerCase()
+                                ? 'border-[#fff7dd] ring-2 ring-[#f2cb74]'
+                                : 'border-white/30'
+                            }`}
+                            style={{ backgroundColor: preset.hex }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {isPlaying && mySeat !== null && isHost && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileMenu(false);
+                        setShowEndMatchConfirm(true);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/85 hover:bg-rose-900/90 border border-rose-400/55 text-rose-100 font-bold"
+                    >
+                      <LogOut className="w-3.5 h-3.5 text-rose-300" />
+                      <span>结束对局返回大厅</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Desktop Full Toolbar (>= lg) */}
+        <div className="hidden lg:flex items-center gap-1.5 flex-wrap justify-end pointer-events-auto">
           {gameState.gmMode && (
             <button
               onClick={() => setShowGmModal(true)}
@@ -623,21 +925,47 @@ export const GameHUD: React.FC = () => {
               className="w-12 accent-[#e5bd66] cursor-pointer hidden sm:block"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            title={isFullscreen ? '退出全屏' : '全屏显示'}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-semibold"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5 text-[#fae2a3]" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 text-[#f2cb74]" />
+            )}
+            <span className="hidden xl:inline">{isFullscreen ? '退出全屏' : '全屏'}</span>
+          </button>
+
+          {canInstall && (
+            <button
+              type="button"
+              onClick={handleInstallPwa}
+              title="将游戏安装为桌面/手机独立应用 (PWA)"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl ms-btn-gold text-xs font-extrabold"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>安装应用</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* 4 Player Seat Nameplates */}
       {isPlaying && (
         <>
-          {renderSeatBadge(getSeatByRel(0), 'left-3 bottom-3')}
+          {renderSeatBadge(getSeatByRel(0), 'left-1.5 sm:left-3 bottom-1.5 sm:bottom-3')}
           {renderSeatBadge(
             getSeatByRel(1),
             showLivePanel
-              ? 'right-[19.25rem] top-1/2 -translate-y-1/2'
-              : 'right-3 top-1/2 -translate-y-1/2'
+              ? 'right-1.5 sm:right-3 lg:right-[19.25rem] top-1/2 -translate-y-1/2'
+              : 'right-1.5 sm:right-3 top-1/2 -translate-y-1/2'
           )}
-          {renderSeatBadge(getSeatByRel(2), 'left-1/2 -translate-x-1/2 top-14')}
-          {renderSeatBadge(getSeatByRel(3), 'left-3 top-1/2 -translate-y-1/2')}
+          {renderSeatBadge(getSeatByRel(2), 'left-1/2 -translate-x-1/2 top-11 sm:top-14')}
+          {renderSeatBadge(getSeatByRel(3), 'left-1.5 sm:left-3 top-1/2 -translate-y-1/2')}
         </>
       )}
 
@@ -651,7 +979,7 @@ export const GameHUD: React.FC = () => {
               <div
                 key={pos.tileId}
                 style={{ left: pos.x, top: pos.y }}
-                className={`absolute -translate-x-1/2 -translate-y-full px-2 py-0.5 rounded-md text-[10px] font-black shadow-lg border ${
+                className={`absolute -translate-x-1/2 -translate-y-full px-1.5 sm:px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black shadow-lg border whitespace-nowrap ${
                   opt.hasValid8FanWait
                     ? 'bg-gradient-to-b from-[#fae2a3] to-[#cf9638] text-[#1c1205] border-[#fff6db]'
                     : 'bg-[#12254a]/95 text-[#f2cb74] border-[#d4a955]/70'
@@ -664,18 +992,35 @@ export const GameHUD: React.FC = () => {
         </div>
       )}
 
-      {/* Turn hint & Same-Tile Counter Pill (or Spectator Takeover Bar) */}
+      {/* Turn hint, Mobile Quick-Discard Button & Same-Tile Counter Pill */}
       {isPlaying && mySeat !== null && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 pointer-events-none">
+        <div className="fixed bottom-2 sm:bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center gap-1.5 sm:gap-2 pointer-events-none max-w-[calc(100vw-1rem)]">
+          {gameState.availableActions.canDiscard && selectedTileObj && (
+            <button
+              type="button"
+              onClick={() => sendAction({ type: 'discard', tileId: selectedTileObj.id })}
+              className="pointer-events-auto lg:hidden px-3.5 py-1.5 rounded-full ms-btn-gold text-xs font-black shadow-xl active:scale-95 whitespace-nowrap"
+            >
+              打出 {tileKindToZh(selectedTileObj.kind)}
+            </button>
+          )}
           {gameState.availableActions.canDiscard && (
-            <div className="px-4 py-1.5 rounded-full ms-panel-soft text-[#fae2a3] text-xs font-semibold">
-              ◆ 轮到你出牌：单击选中，再次点击 / 双击 / 向上拖拽即可打出
+            <div
+              className={`px-3 sm:px-4 py-1 sm:py-1.5 rounded-full ms-panel-soft text-[#fae2a3] text-[11px] sm:text-xs font-semibold whitespace-nowrap ${
+                selectedTileObj ? 'hidden lg:block' : ''
+              }`}
+            >
+              <span className="hidden sm:inline">
+                ◆ 轮到你出牌：单击选中，再次点击 / 双击 / 向上拖拽即可打出
+              </span>
+              <span className="sm:hidden">◆ 轮到你：点选 / 滑动选牌，再点或上滑出牌</span>
             </div>
           )}
           {activeFocusKind !== null && activeFocusKind >= 0 && activeFocusKind < 34 && (
-            <div className="px-3.5 py-1.5 rounded-full ms-card-active text-[#f8f1e0] text-xs font-semibold">
-              同牌高亮：<strong className="text-[#fae2a3]">{tileKindToZh(activeFocusKind)}</strong>
-              （已现 {visibleCounts[activeFocusKind] ?? 0} / 4 张）
+            <div className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full ms-card-active text-[#f8f1e0] text-[11px] sm:text-xs font-semibold whitespace-nowrap">
+              <span className="hidden sm:inline">同牌高亮：</span>
+              <strong className="text-[#fae2a3]">{tileKindToZh(activeFocusKind)}</strong>
+              <span>（现 {visibleCounts[activeFocusKind] ?? 0}/4）</span>
             </div>
           )}
         </div>
@@ -787,13 +1132,16 @@ export const GameHUD: React.FC = () => {
 
       {/* Auto-Play Active Overlay Banner */}
       {isPlaying && me?.autoPlay && (
-        <div className="fixed top-28 left-1/2 -translate-x-1/2 z-25 px-4 py-1.5 rounded-full ms-card-active text-[#fae2a3] text-xs font-bold flex items-center gap-2">
-          <span>◆ 已开启自动托管（自动摸切 · 有合法胡牌将自动胡牌）</span>
+        <div className="fixed top-24 sm:top-28 left-1/2 -translate-x-1/2 z-25 px-3 sm:px-4 py-1 sm:py-1.5 rounded-full ms-card-active text-[#fae2a3] text-[11px] sm:text-xs font-bold flex items-center gap-2 max-w-[calc(100vw-1rem)] whitespace-nowrap">
+          <span>
+            <span className="hidden sm:inline">◆ 已开启自动托管（自动摸切 · 有合法胡牌将自动胡牌）</span>
+            <span className="sm:hidden">◆ 托管中（自动摸切/胡牌）</span>
+          </span>
           <button
             onClick={() => toggleAutoPlay(false)}
-            className="underline text-[#fff7dd] hover:text-white"
+            className="underline text-[#fff7dd] hover:text-white shrink-0"
           >
-            点击取消
+            取消
           </button>
         </div>
       )}
@@ -803,7 +1151,7 @@ export const GameHUD: React.FC = () => {
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl ms-card-active text-[#fae6b0] text-xs font-bold shadow-2xl">
+        <div className="fixed top-12 sm:top-16 left-1/2 -translate-x-1/2 z-50 px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-xl ms-card-active text-[#fae6b0] text-[11px] sm:text-xs font-bold shadow-2xl max-w-[calc(100vw-1.5rem)] text-center">
           ◆ {toast}
         </div>
       )}

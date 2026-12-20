@@ -5,7 +5,10 @@ import {
   Check,
   Copy,
   Crown,
+  Download,
   Link2,
+  Maximize2,
+  Minimize2,
   Play,
   Plus,
   RefreshCw,
@@ -20,6 +23,8 @@ import {
 } from 'lucide-react';
 import { WIND_NAMES, type MatchLength, type ScoringMode } from '@mahjong/shared';
 import { CLASSIC_BACK_PRESETS, useGameStore } from '../store/gameStore';
+import { useFullscreen } from '../hooks/useFullscreen';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import { TILE_THEMES, TILE_THEME_MAP } from '../three/themes/tileThemeTypes';
 import { processAvatarFile } from '../utils/avatarUpload';
 import { TileMini } from './TileMini';
@@ -47,6 +52,9 @@ export const LobbyView: React.FC = () => {
   const rotateInvite = useGameStore((s) => s.rotateInvite);
   const setShowGmModal = useGameStore((s) => s.setShowGmModal);
   const showToast = useGameStore((s) => s.showToast);
+
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
+  const { canInstall, promptInstall } = usePwaInstall();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nameInput, setNameInput] = useState(
@@ -131,8 +139,29 @@ export const LobbyView: React.FC = () => {
     </button>
   );
 
+  const handleToggleFullscreen = async () => {
+    const res = await toggleFullscreen();
+    if (!res.ok) {
+      if (res.reason === 'standalone') {
+        showToast('当前已处于应用全屏模式');
+      } else if (res.reason === 'unsupported') {
+        showToast('当前浏览器暂不支持网页全屏，请点击菜单「添加到主屏幕」以全屏运行');
+      } else {
+        showToast('切换全屏失败，请重试');
+      }
+    }
+  };
+
+  const handleInstallPwa = async () => {
+    const outcome = await promptInstall();
+    if (outcome === 'accepted') {
+      showToast('正在安装「国标麻将3D」到您的设备...');
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-20 flex items-center justify-center p-4 bg-[#040a18]/72 backdrop-blur-sm overflow-y-auto">
+    <div className="fixed inset-0 z-20 overflow-y-auto overscroll-contain bg-[#040a18]/72 backdrop-blur-sm pt-14 pb-4 px-2.5 sm:px-4 sm:py-16">
+      <div className="min-h-full flex items-start sm:items-center justify-center">
       <input
         ref={fileInputRef}
         type="file"
@@ -149,24 +178,46 @@ export const LobbyView: React.FC = () => {
         <span className="pointer-events-none absolute bottom-2 right-2 w-4 h-4 border-b-2 border-r-2 border-[#e5c176]/80 rounded-br-sm" />
 
         {/* Header */}
-        <div className="px-6 py-4 ms-header flex flex-wrap items-center justify-between gap-4">
+        <div className="px-4 py-3 sm:px-6 sm:py-4 ms-header flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
           <div>
-            <div className="flex items-center gap-2.5">
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#d9a84e]/20 text-[#fae09e] border border-[#e5c176]/55 tracking-wider">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold bg-[#d9a84e]/20 text-[#fae09e] border border-[#e5c176]/55 tracking-wider">
                 ◆ MCR 81番 ◆
               </span>
               <h1
-                className="text-xl sm:text-2xl font-black tracking-wider ms-title-gold"
+                className="text-lg sm:text-2xl font-black tracking-wider ms-title-gold"
                 style={{ fontFamily: '"KaiTi", "STKaiti", "Songti SC", "Microsoft YaHei", serif' }}
               >
                 中国国标麻将 · 御蓝雅集
               </h1>
             </div>
-            <p className="text-xs text-[#9cb7de] mt-0.5">
-              8 番起和（花牌不计起和）· 完整 81 番实时算番 · 5 套全量定制麻将风格 · 自定义头像联机
+            <p className="text-[11px] sm:text-xs text-[#9cb7de] mt-0.5">
+              8 番起和（花牌不计起和）· 完整 81 番实时算番 · 5 套全量定制麻将风格
             </p>
           </div>
-          <div className="flex items-center gap-2 text-xs flex-wrap">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs flex-wrap">
+            {canInstall && (
+              <button
+                type="button"
+                onClick={handleInstallPwa}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full ms-btn-gold font-extrabold"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>安装应用</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#12264d] hover:bg-[#1a366b] border border-[#d4a955]/45 text-[#fae2a6] font-semibold transition-colors"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+              <span>{isFullscreen ? '退出全屏' : '全屏'}</span>
+            </button>
             {gameState.gmMode && !offlineMode && (
               <button
                 onClick={() => setShowGmModal(true)}
@@ -217,7 +268,7 @@ export const LobbyView: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="p-3.5 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
           {/* Left: Join, Seats, Tile Style & LAN Invite (7 cols) */}
           <div className="lg:col-span-7 space-y-4">
             {/* Join / Avatar Profile Bar */}
@@ -343,7 +394,7 @@ export const LobbyView: React.FC = () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5">
                 {[0, 1, 2, 3].map((seatIdx) => {
                   const p = gameState.players[seatIdx];
                   const isMe = mySeat === seatIdx;
@@ -827,6 +878,7 @@ export const LobbyView: React.FC = () => {
             </div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

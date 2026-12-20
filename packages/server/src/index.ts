@@ -241,7 +241,20 @@ const clientDistDir = path.resolve(__dirname, '../../client/dist');
 if (fs.existsSync(clientDistDir)) {
   // Disable automatic index.html serving so we can enforce Cache-Control: no-store on HTML
   // (prevents Safari from serving a stale cached page after server restart or invite rotation)
-  app.use(express.static(clientDistDir, { index: false }));
+  app.use(
+    express.static(clientDistDir, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith(`${path.sep}sw.js`) || filePath.endsWith('/sw.js')) {
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Service-Worker-Allowed', '/');
+        } else if (filePath.endsWith('.webmanifest')) {
+          res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    })
+  );
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/socket.io') || req.path.startsWith('/api')) return next();
     res.setHeader('Cache-Control', 'no-store');

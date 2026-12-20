@@ -150,10 +150,10 @@ export const ActionCallout: React.FC<{ banner: ActionBanner }> = ({ banner }) =>
       key={banner.id}
       className="fixed inset-0 z-30 flex items-center justify-center pointer-events-none overflow-hidden"
     >
-      <div className="relative flex flex-col items-center justify-center">
+      <div className="relative flex flex-col items-center justify-center scale-75 sm:scale-100">
         {/* 1. Horizontal Chinese Ink-Silk Brush Sweep Ribbon */}
         <div
-          className="animate-callout-ribbon absolute w-[520px] sm:w-[640px] h-28 flex items-center justify-center"
+          className="animate-callout-ribbon absolute w-[92vw] max-w-[640px] h-28 flex items-center justify-center"
           style={{
             background: `linear-gradient(90deg, ${st.ribbonFrom} 0%, ${st.ribbonMid} 24%, ${st.ribbonMid} 76%, ${st.ribbonFrom} 100%)`,
           }}

@@ -10,21 +10,27 @@ export const ActionBar: React.FC = () => {
   const [showChiPicker, setShowChiPicker] = useState(false);
   const [showKongPicker, setShowKongPicker] = useState(false);
   const [viewportH, setViewportH] = useState(() =>
-    typeof window !== 'undefined' ? window.innerHeight : 900
+    typeof window !== 'undefined' ? (window.visualViewport?.height ?? window.innerHeight) : 900
   );
 
   const avail = gameState?.availableActions;
 
   useEffect(() => {
-    const onResize = () => setViewportH(window.innerHeight);
+    const onResize = () => setViewportH(window.visualViewport?.height ?? window.innerHeight);
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+    };
   }, []);
 
   // Anchor bottom edge cleanly above the projected 3D hand tiles on every viewport & camera preset
   // so Chi/Pong/Kong/Hu prompts never cover the player's hand tiles.
   const bottomPx = useMemo(() => {
-    const fallbackBottom = Math.max(210, Math.round(viewportH * 0.27));
+    const isShort = viewportH < 520;
+    const minBottom = isShort ? 62 : 112;
+    const fallbackBottom = Math.max(minBottom, Math.round(viewportH * (isShort ? 0.22 : 0.27)));
     if (handScreenPositions.length === 0) return fallbackBottom;
 
     // Use the resting tile baseline (max Y = lowest on screen = un-hovered tiles)
@@ -37,10 +43,12 @@ export const ActionBar: React.FC = () => {
     }
     if (!Number.isFinite(restingTopY)) return fallbackBottom;
 
-    const clearancePx = Math.max(28, Math.min(52, Math.round(viewportH * 0.05)));
+    const clearancePx = isShort
+      ? Math.max(16, Math.min(28, Math.round(viewportH * 0.045)))
+      : Math.max(24, Math.min(48, Math.round(viewportH * 0.05)));
     const desiredBottom = Math.round(viewportH - restingTopY + clearancePx);
-    const maxBottom = Math.max(120, viewportH - 150);
-    return Math.max(120, Math.min(desiredBottom, maxBottom));
+    const maxBottom = Math.max(minBottom, viewportH - (isShort ? 96 : 150));
+    return Math.max(minBottom, Math.min(desiredBottom, maxBottom));
   }, [handScreenPositions, viewportH]);
 
   useEffect(() => {
@@ -148,11 +156,11 @@ export const ActionBar: React.FC = () => {
       )}
 
       {/* 雀魂风蓝金鸣牌印章条 */}
-      <div className="flex flex-wrap items-center justify-center gap-3 px-4 py-2.5 rounded-2xl ms-panel pointer-events-auto">
+      <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-3 py-2 sm:px-4 sm:py-2.5 rounded-2xl ms-panel pointer-events-auto">
         {avail.claimTile && (
-          <div className="flex items-center gap-2 pr-3 border-r border-[#d4a955]/30">
+          <div className="flex items-center gap-1.5 sm:gap-2 pr-2 sm:pr-3 border-r border-[#d4a955]/30">
             <TileMini kind={avail.claimTile.kind} size="sm" highlight />
-            <span className="text-xs text-[#f3e6c8] font-bold">
+            <span className="text-[11px] sm:text-xs text-[#f3e6c8] font-bold">
               {tileKindToZh(avail.claimTile.kind)}
             </span>
           </div>
@@ -161,12 +169,12 @@ export const ActionBar: React.FC = () => {
         {(avail.canSelfHu || avail.canClaimHu) && (
           <button
             onClick={() => sendAction({ type: 'hu' })}
-            className="px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#fae29c] via-[#e2a43c] to-[#b85219] hover:brightness-110 border-2 border-[#fff4cf] text-[#1c0c04] font-black text-base shadow-[0_0_24px_rgba(242,184,68,0.55)] transition-transform active:scale-95 flex items-center gap-2"
+            className="px-4 py-2 sm:px-6 sm:py-2.5 rounded-xl bg-gradient-to-b from-[#fae29c] via-[#e2a43c] to-[#b85219] hover:brightness-110 border-2 border-[#fff4cf] text-[#1c0c04] font-black text-sm sm:text-base shadow-[0_0_24px_rgba(242,184,68,0.55)] transition-transform active:scale-95 flex items-center gap-1.5 sm:gap-2"
             style={{ fontFamily: '"KaiTi", "STKaiti", serif' }}
           >
-            <span className="text-lg tracking-wider">{avail.canSelfHu ? '自摸和' : '和牌'}</span>
+            <span className="text-base sm:text-lg tracking-wider">{avail.canSelfHu ? '自摸和' : '和牌'}</span>
             {huFan !== undefined && (
-              <span className="px-2 py-0.5 rounded-md bg-[#2b1106]/20 text-xs font-sans font-extrabold">
+              <span className="px-1.5 sm:px-2 py-0.5 rounded-md bg-[#2b1106]/20 text-[11px] sm:text-xs font-sans font-extrabold">
                 {huFan} 番
               </span>
             )}
@@ -176,7 +184,7 @@ export const ActionBar: React.FC = () => {
         {avail.canClaimMingKong && (
           <button
             onClick={() => sendAction({ type: 'ming_kong' })}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-b from-[#55318c] to-[#2e1754] hover:brightness-115 border border-[#e2be76]/80 text-[#fff3d6] font-extrabold text-sm shadow-lg transition-transform active:scale-95"
+            className="px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-gradient-to-b from-[#55318c] to-[#2e1754] hover:brightness-115 border border-[#e2be76]/80 text-[#fff3d6] font-extrabold text-xs sm:text-sm shadow-lg transition-transform active:scale-95"
           >
             明杠
           </button>
@@ -185,7 +193,7 @@ export const ActionBar: React.FC = () => {
         {avail.selfKongs.length > 0 && (
           <button
             onClick={handleSelfKongClick}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-b from-[#55318c] to-[#2e1754] hover:brightness-115 border border-[#e2be76]/80 text-[#fff3d6] font-extrabold text-sm shadow-lg transition-transform active:scale-95"
+            className="px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-gradient-to-b from-[#55318c] to-[#2e1754] hover:brightness-115 border border-[#e2be76]/80 text-[#fff3d6] font-extrabold text-xs sm:text-sm shadow-lg transition-transform active:scale-95"
           >
             {avail.selfKongs.length === 1
               ? `${avail.selfKongs[0].type === 'an_kong' ? '暗杠' : '加杠'} ${tileKindToZh(avail.selfKongs[0].tileKind)}`
@@ -196,7 +204,7 @@ export const ActionBar: React.FC = () => {
         {avail.canClaimPong && (
           <button
             onClick={() => sendAction({ type: 'pong' })}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-b from-[#176b56] to-[#0c3f34] hover:brightness-115 border border-[#e2be76]/80 text-[#fff3d6] font-extrabold text-sm shadow-lg transition-transform active:scale-95"
+            className="px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-gradient-to-b from-[#176b56] to-[#0c3f34] hover:brightness-115 border border-[#e2be76]/80 text-[#fff3d6] font-extrabold text-xs sm:text-sm shadow-lg transition-transform active:scale-95"
           >
             碰
           </button>
@@ -205,7 +213,7 @@ export const ActionBar: React.FC = () => {
         {avail.chiOptions.length > 0 && (
           <button
             onClick={handleChiClick}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-b from-[#1e4d91] to-[#112d59] hover:brightness-115 border border-[#e2be76]/80 text-[#fff3d6] font-extrabold text-sm shadow-lg transition-transform active:scale-95"
+            className="px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-gradient-to-b from-[#1e4d91] to-[#112d59] hover:brightness-115 border border-[#e2be76]/80 text-[#fff3d6] font-extrabold text-xs sm:text-sm shadow-lg transition-transform active:scale-95"
           >
             吃{avail.chiOptions.length > 1 ? ` (${avail.chiOptions.length})` : ''}
           </button>
@@ -214,10 +222,10 @@ export const ActionBar: React.FC = () => {
         {avail.canPass && (
           <button
             onClick={() => sendAction({ type: 'pass' })}
-            className="px-4 py-2.5 rounded-xl ms-btn-navy font-semibold text-sm flex items-center gap-1.5"
+            className="px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl ms-btn-navy font-semibold text-xs sm:text-sm flex items-center gap-1.5"
           >
             <span>过</span>
-            <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-[#071126] border border-[#d4a955]/30 text-[#c9ae74]">
+            <kbd className="hidden sm:inline text-[10px] px-1.5 py-0.5 rounded bg-[#071126] border border-[#d4a955]/30 text-[#c9ae74]">
               Space
             </kbd>
           </button>

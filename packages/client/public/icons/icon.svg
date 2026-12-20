@@ -1,0 +1,274 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Celestial Royal Blue-Indigo Backdrop -->
+    <radialGradient id="skyBg" cx="38%" cy="28%" r="82%">
+      <stop offset="0%" stop-color="#29529e" />
+      <stop offset="48%" stop-color="#122757" />
+      <stop offset="85%" stop-color="#091533" />
+      <stop offset="100%" stop-color="#050b1d" />
+    </radialGradient>
+
+    <!-- Dreamy Sakura-Gold Halo Behind Tile -->
+    <radialGradient id="tileHalo" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#fda4cf" stop-opacity="0.45" />
+      <stop offset="45%" stop-color="#f7c86a" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#091533" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Gilded Frame Gradient -->
+    <linearGradient id="goldTrim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff5cc" />
+      <stop offset="35%" stop-color="#f2c464" />
+      <stop offset="70%" stop-color="#d49635" />
+      <stop offset="100%" stop-color="#ffe7a3" />
+    </linearGradient>
+
+    <!-- 3D Mahjong Tile Back Layer (Sakura Berry Pink) -->
+    <linearGradient id="tileBackPink" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff8ec4" />
+      <stop offset="45%" stop-color="#ec4899" />
+      <stop offset="100%" stop-color="#9d174d" />
+    </linearGradient>
+
+    <!-- 3D Mahjong Tile Ivory Face -->
+    <linearGradient id="ivoryFace" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="38%" stop-color="#fffaf0" />
+      <stop offset="80%" stop-color="#f5e6cf" />
+      <stop offset="100%" stop-color="#e5cca8" />
+    </linearGradient>
+
+    <!-- Ivory Inner Recessed Face Subtle Glow -->
+    <radialGradient id="innerFaceGlow" cx="50%" cy="44%" r="55%">
+      <stop offset="0%" stop-color="#fffdf9" stop-opacity="0.95" />
+      <stop offset="70%" stop-color="#fff5f8" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#f7d8e6" stop-opacity="0.25" />
+    </radialGradient>
+
+    <!-- Kirby 3D Plump Body Shading -->
+    <radialGradient id="kirbyBody" cx="36%" cy="28%" r="68%">
+      <stop offset="0%" stop-color="#ffe6f2" />
+      <stop offset="28%" stop-color="#ffb3d6" />
+      <stop offset="68%" stop-color="#f97eb4" />
+      <stop offset="92%" stop-color="#e65093" />
+      <stop offset="100%" stop-color="#cc387b" />
+    </radialGradient>
+
+    <!-- Kirby Arm Shading -->
+    <radialGradient id="kirbyArm" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#ffd9eb" />
+      <stop offset="55%" stop-color="#fa87ba" />
+      <stop offset="100%" stop-color="#d84688" />
+    </radialGradient>
+
+    <!-- Kirby Ruby-Red Shoe Shading -->
+    <radialGradient id="kirbyShoe" cx="32%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#ff6b8b" />
+      <stop offset="40%" stop-color="#e11d48" />
+      <stop offset="82%" stop-color="#9f1239" />
+      <stop offset="100%" stop-color="#750c2b" />
+    </radialGradient>
+
+    <!-- Kirby Cheek Blush -->
+    <radialGradient id="kirbyBlush" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fb5682" stop-opacity="0.92" />
+      <stop offset="65%" stop-color="#fb7185" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#fb7185" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Kirby Eye Sapphire Bottom Glow -->
+    <linearGradient id="eyeBlue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1d4ed8" />
+      <stop offset="55%" stop-color="#3b82f6" />
+      <stop offset="100%" stop-color="#7dd3fc" />
+    </linearGradient>
+
+    <!-- Golden Warp Star Gradient -->
+    <radialGradient id="warpStar" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#fffce0" />
+      <stop offset="42%" stop-color="#fde047" />
+      <stop offset="80%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#b45309" />
+    </radialGradient>
+
+    <!-- Drop Shadows & Glows -->
+    <filter id="tileDropShadow" x="-20%" y="-15%" width="145%" height="145%">
+      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#020614" flood-opacity="0.72" />
+    </filter>
+    <filter id="kirbySoftShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#831843" flood-opacity="0.26" />
+    </filter>
+    <filter id="starGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#fbbf24" flood-opacity="0.75" />
+    </filter>
+
+    <clipPath id="badgeClip">
+      <rect width="512" height="512" rx="110" />
+    </clipPath>
+    <clipPath id="tileFaceClip">
+      <rect x="116" y="66" width="268" height="364" rx="38" />
+    </clipPath>
+  </defs>
+
+  <!-- Main Icon Composition -->
+  <g clip-path="url(#badgeClip)">
+    <!-- Background -->
+    <rect width="512" height="512" fill="url(#skyBg)" />
+    <circle cx="256" cy="248" r="240" fill="url(#tileHalo)" />
+
+    <!-- Subtle Decorative Background Twinkling Stars -->
+    <g fill="#fff5cc" opacity="0.82">
+      <!-- Top-left sparkle -->
+      <path d="M74 96 Q78 112 94 116 Q78 120 74 136 Q70 120 54 116 Q70 112 74 96 Z" />
+      <!-- Top-right sparkle -->
+      <path d="M438 82 Q441 94 453 97 Q441 100 438 112 Q435 100 423 97 Q435 94 438 82 Z" fill="#fde047" />
+      <!-- Bottom-left sparkle -->
+      <path d="M72 390 Q75 400 85 403 Q75 406 72 416 Q69 406 59 403 Q69 400 72 390 Z" fill="#fbcfe8" />
+      <!-- Bottom-right sparkle -->
+      <path d="M442 384 Q445 397 458 400 Q445 403 442 416 Q439 403 426 400 Q439 397 442 384 Z" />
+      <circle cx="94" cy="186" r="3" opacity="0.7" />
+      <circle cx="424" cy="176" r="3.5" opacity="0.65" fill="#fbcfe8" />
+      <circle cx="88" cy="318" r="2.8" opacity="0.6" fill="#fde047" />
+      <circle cx="436" cy="310" r="3" opacity="0.7" />
+      <circle cx="152" cy="48" r="2.5" opacity="0.55" />
+      <circle cx="372" cy="466" r="2.8" opacity="0.6" />
+    </g>
+
+    <!-- Royal Double Golden Ornamental Border -->
+    <rect x="18" y="18" width="476" height="476" rx="94" fill="none" stroke="url(#goldTrim)" stroke-width="5.5" opacity="0.78" />
+    <rect x="31" y="31" width="450" height="450" rx="82" fill="none" stroke="#fae2a3" stroke-width="1.6" opacity="0.34" />
+
+    <!-- ==================== 3D MAHJONG TILE ==================== -->
+    <g filter="url(#tileDropShadow)">
+      <!-- Glossy Sakura-Pink 3D Tile Back Thickness Layer -->
+      <rect x="132" y="84" width="268" height="364" rx="38" fill="url(#tileBackPink)" />
+      <!-- Subtle specular rim along back edge -->
+      <rect x="133.5" y="85.5" width="265" height="361" rx="37" fill="none" stroke="#ffc2e2" stroke-opacity="0.55" stroke-width="2.5" />
+
+      <!-- Mid Ivory Side Wall Extrusion -->
+      <rect x="123" y="74" width="268" height="364" rx="38" fill="#dec5a0" />
+
+      <!-- Front Glossy Cream-Ivory Tile Face -->
+      <rect x="116" y="66" width="268" height="364" rx="38" fill="url(#ivoryFace)" stroke="#fffdf7" stroke-width="3" />
+
+      <!-- Soft Top Glassy Specular Sheen on Tile -->
+      <g clip-path="url(#tileFaceClip)">
+        <ellipse cx="235" cy="96" rx="158" ry="62" fill="#ffffff" opacity="0.52" />
+      </g>
+
+      <!-- Recessed Decorative Inner Frame on Tile Face -->
+      <rect x="132" y="82" width="236" height="332" rx="26" fill="url(#innerFaceGlow)" stroke="#e6c496" stroke-width="2.4" />
+      <rect x="139" y="89" width="222" height="318" rx="21" fill="none" stroke="#f7b6d2" stroke-width="1.2" opacity="0.6" />
+
+      <!-- Subtle Corner Flourishes inside Tile Face -->
+      <g fill="#f5b841" opacity="0.88">
+        <path d="M158 106 Q160 113 167 115 Q160 117 158 124 Q156 117 149 115 Q156 113 158 106 Z" />
+        <path d="M342 372 Q344 379 351 381 Q344 383 342 390 Q340 383 333 381 Q340 379 342 372 Z" />
+      </g>
+
+      <!-- ==================== KIRBY ILLUSTRATION ON TILE FACE ==================== -->
+      <g filter="url(#kirbySoftShadow)">
+        <!-- Soft pastel shadow under Kirby's feet -->
+        <ellipse cx="250" cy="348" rx="74" ry="15" fill="#d97aa6" opacity="0.24" />
+
+        <!-- Right Shoe (slightly kicked forward-right) -->
+        <g transform="translate(292, 326) rotate(14)">
+          <ellipse cx="0" cy="0" rx="36" ry="24" fill="url(#kirbyShoe)" stroke="#881337" stroke-width="4" />
+          <ellipse cx="-8" cy="-8" rx="14" ry="7" fill="#ff9eb5" opacity="0.55" transform="rotate(-12 -8 -8)" />
+        </g>
+
+        <!-- Left Shoe (planted cheerily) -->
+        <g transform="translate(204, 330) rotate(-14)">
+          <ellipse cx="0" cy="0" rx="36" ry="24" fill="url(#kirbyShoe)" stroke="#881337" stroke-width="4" />
+          <ellipse cx="-8" cy="-8" rx="14" ry="7" fill="#ff9eb5" opacity="0.55" transform="rotate(-8 -8 -8)" />
+        </g>
+
+        <!-- Kirby Unified Outer Contour (arms + body merged seamlessly with zero inner seam) -->
+        <g fill="none" stroke="#b82c6f" stroke-width="9" stroke-linejoin="round">
+          <ellipse cx="0" cy="0" rx="28" ry="21" transform="translate(173, 224) rotate(-32)" />
+          <ellipse cx="0" cy="0" rx="28" ry="21" transform="translate(327, 220) rotate(28)" />
+          <circle cx="250" cy="250" r="84" />
+        </g>
+
+        <!-- Left Raised Little Arm (seamless fill) -->
+        <g transform="translate(173, 224) rotate(-32)">
+          <ellipse cx="0" cy="0" rx="28" ry="21" fill="url(#kirbyArm)" />
+          <ellipse cx="-6" cy="-7" rx="10" ry="5.5" fill="#ffeef7" opacity="0.6" />
+        </g>
+
+        <!-- Right Raised Little Arm (seamless fill) -->
+        <g transform="translate(327, 220) rotate(28)">
+          <ellipse cx="0" cy="0" rx="28" ry="21" fill="url(#kirbyArm)" />
+          <ellipse cx="-5" cy="-7" rx="10" ry="5.5" fill="#ffeef7" opacity="0.6" />
+        </g>
+
+        <!-- Kirby Main Plump Round Body (seamless glossy fill over arm roots) -->
+        <circle cx="250" cy="250" r="84" fill="url(#kirbyBody)" />
+
+        <!-- Soft Glossy Specular Highlight on Kirby's Forehead -->
+        <ellipse cx="222" cy="196" rx="34" ry="17" fill="#ffffff" opacity="0.42" transform="rotate(-20 222 196)" />
+        <ellipse cx="206" cy="189" rx="12" ry="6" fill="#ffffff" opacity="0.62" transform="rotate(-22 206 189)" />
+
+        <!-- Rosy Glowing Blush Cheeks -->
+        <ellipse cx="198" cy="260" rx="22" ry="13" fill="url(#kirbyBlush)" />
+        <ellipse cx="302" cy="260" rx="22" ry="13" fill="url(#kirbyBlush)" />
+
+        <!-- Left Iconic Tall Kirby Eye -->
+        <g transform="translate(226, 234)">
+          <ellipse cx="0" cy="0" rx="11.5" ry="24.5" fill="#0d1326" />
+          <!-- Sapphire blue iris crescent at bottom -->
+          <ellipse cx="0" cy="11.5" rx="7.6" ry="9.5" fill="url(#eyeBlue)" />
+          <!-- Inner pupil mask so blue looks like a crisp crescent -->
+          <ellipse cx="0" cy="5.5" rx="7.5" ry="7.2" fill="#0d1326" />
+          <!-- Bright white specular oval catchlight at top -->
+          <ellipse cx="-0.5" cy="-11.5" rx="6.2" ry="9.2" fill="#ffffff" />
+          <!-- Tiny secondary twinkle -->
+          <circle cx="3.5" cy="14" r="2.2" fill="#e0f2fe" opacity="0.85" />
+        </g>
+
+        <!-- Right Iconic Tall Kirby Eye -->
+        <g transform="translate(274, 234)">
+          <ellipse cx="0" cy="0" rx="11.5" ry="24.5" fill="#0d1326" />
+          <ellipse cx="0" cy="11.5" rx="7.6" ry="9.5" fill="url(#eyeBlue)" />
+          <ellipse cx="0" cy="5.5" rx="7.5" ry="7.2" fill="#0d1326" />
+          <ellipse cx="-0.5" cy="-11.5" rx="6.2" ry="9.2" fill="#ffffff" />
+          <circle cx="3.5" cy="14" r="2.2" fill="#e0f2fe" opacity="0.85" />
+        </g>
+
+        <!-- Cheerful Open Smile with Little Pink Tongue -->
+        <g transform="translate(250, 266)">
+          <path d="M-15 -2 Q0 2 15 -2 Q15 18 0 19 Q-15 18 -15 -2 Z" fill="#9f1239" stroke="#7c1031" stroke-width="2" stroke-linejoin="round" />
+          <path d="M-9 10 Q0 4 9 10 Q6 17 0 17 Q-6 17 -9 10 Z" fill="#fda4af" />
+        </g>
+      </g>
+
+      <!-- ==================== GLEAMING GOLDEN WARP STAR ==================== -->
+      <g transform="translate(326, 134) rotate(12)" filter="url(#starGlow)">
+        <path
+          d="M 0 -33 L 9.5 -13 L 31.5 -10.2 L 15.4 5 L 19.5 27 L 0 16.4 L -19.5 27 L -15.4 5 L -31.5 -10.2 L -9.5 -13 Z"
+          fill="url(#warpStar)"
+          stroke="#b45309"
+          stroke-width="3.6"
+          stroke-linejoin="round"
+        />
+        <!-- Crisp white inner star gleam -->
+        <path
+          d="M 0 -17.5 L 5 -7 L 16.5 -5.4 L 8.2 2.6 L 10.3 14.2 L 0 8.6 L -10.3 14.2 L -8.2 2.6 L -16.5 -5.4 L -5 -7 Z"
+          fill="#ffffff"
+          opacity="0.58"
+          stroke-linejoin="round"
+        />
+      </g>
+
+      <!-- Tiny Floating Heart-Sparkle Accent Left of Kirby -->
+      <g transform="translate(174, 146) rotate(-14)" opacity="0.92">
+        <path
+          d="M0 -14 Q3 -3 14 0 Q3 3 0 14 Q-3 3 -14 0 Q-3 -3 0 -14 Z"
+          fill="#fde047"
+          stroke="#d97706"
+          stroke-width="1.5"
+        />
+      </g>
+    </g>
+  </g>
+</svg>

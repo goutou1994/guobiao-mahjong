@@ -41,9 +41,9 @@ export const FanCatalogModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-[#040a18]/70 backdrop-blur-sm">
-      <div className="w-full max-w-2xl h-full ms-panel border-y-0 border-r-0 flex flex-col">
+      <div className="w-full max-w-2xl h-full max-h-[100dvh] ms-panel border-y-0 border-r-0 flex flex-col">
         {/* Header */}
-        <div className="px-5 py-4 ms-header flex items-center justify-between">
+        <div className="px-4 py-3 sm:px-5 sm:py-4 safe-pt ms-header flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <BookOpen className="w-5 h-5 text-[#f2cb74]" />
             <div>
@@ -67,7 +67,7 @@ export const FanCatalogModal: React.FC = () => {
         </div>
 
         {/* Search & Filters */}
-        <div className="px-5 py-3 border-b border-[#d4a955]/25 space-y-2.5 bg-[#0a1834]/85">
+        <div className="px-4 py-2.5 sm:px-5 sm:py-3 border-b border-[#d4a955]/25 space-y-2.5 bg-[#0a1834]/85">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
               <Search className="w-4 h-4 text-[#9cb7de] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -117,7 +117,7 @@ export const FanCatalogModal: React.FC = () => {
         </div>
 
         {/* List */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3">
           {filtered.length === 0 ? (
             <div className="py-16 text-center text-sm text-[#9cb7de]">
               未找到匹配的番种，试试清空筛选条件。

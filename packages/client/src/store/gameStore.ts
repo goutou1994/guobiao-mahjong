@@ -68,6 +68,28 @@ export const CLASSIC_BACK_PRESETS: readonly { name: string; hex: string }[] = [
   { name: '墨玉黑', hex: '#1f2937' },
 ];
 
+function isCompactViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth < 1024 || window.innerHeight < 540;
+}
+
+function getInitialAOQuality(): AOQuality {
+  try {
+    const saved = localStorage.getItem(STORAGE_AO_QUALITY_KEY) as AOQuality | null;
+    if (saved === 'high' || saved === 'medium' || saved === 'off') return saved;
+  } catch {
+    // ignore storage access errors
+  }
+  if (typeof window !== 'undefined') {
+    const isCoarse =
+      window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window;
+    if (isCoarse && Math.min(window.innerWidth, window.innerHeight) < 820) {
+      return 'off';
+    }
+  }
+  return 'high';
+}
+
 function loadOrCreateToken(): string {
   try {
     let t = localStorage.getItem(STORAGE_TOKEN_KEY);
@@ -370,15 +392,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   theme: (localStorage.getItem(STORAGE_THEME_KEY) as TableTheme) || 'emerald',
   tileTheme: (localStorage.getItem(STORAGE_TILE_THEME_KEY) as TileThemeId) || 'classic',
   customBackColor: localStorage.getItem(STORAGE_CUSTOM_BACK_KEY) || '#16805f',
-  aoQuality:
-    (localStorage.getItem(STORAGE_AO_QUALITY_KEY) as AOQuality) === 'medium' ||
-    (localStorage.getItem(STORAGE_AO_QUALITY_KEY) as AOQuality) === 'off'
-      ? (localStorage.getItem(STORAGE_AO_QUALITY_KEY) as AOQuality)
-      : 'high',
+  aoQuality: getInitialAOQuality(),
   muted: false,
   volume: 0.65,
 
-  showLivePanel: true,
+  showLivePanel: !isCompactViewport(),
   showFanCatalog: false,
   showRecommender: false,
   showPromptModal: false,

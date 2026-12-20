@@ -32,9 +32,9 @@ export const AdvisorPromptModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#040a18]/72 backdrop-blur-sm">
-      <div className="w-full max-w-3xl max-h-[85vh] rounded-2xl ms-panel flex flex-col overflow-hidden">
-        <div className="px-5 py-4 ms-header flex items-center justify-between">
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-4 bg-[#040a18]/72 backdrop-blur-sm">
+      <div className="w-full max-w-3xl max-h-[90dvh] rounded-2xl ms-panel flex flex-col overflow-hidden">
+        <div className="px-4 py-3 sm:px-5 sm:py-4 ms-header flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Bot className="w-5 h-5 text-[#f2cb74]" />
             <div>
@@ -66,11 +66,11 @@ export const AdvisorPromptModal: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex-1 p-5 overflow-hidden flex flex-col">
+        <div className="flex-1 p-3.5 sm:p-5 overflow-hidden flex flex-col">
           <textarea
             readOnly
             value={promptText}
-            className="w-full flex-1 min-h-[380px] p-4 rounded-xl bg-[#061024] border border-[#d4a955]/35 text-xs text-[#e8effa] font-mono leading-relaxed resize-none focus:outline-none focus:border-[#f2cb74]"
+            className="w-full flex-1 min-h-[200px] sm:min-h-[360px] p-3 sm:p-4 rounded-xl bg-[#061024] border border-[#d4a955]/35 text-xs text-[#e8effa] font-mono leading-relaxed resize-none focus:outline-none focus:border-[#f2cb74]"
           />
         </div>
       </div>

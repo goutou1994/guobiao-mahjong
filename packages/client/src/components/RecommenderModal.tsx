@@ -222,9 +222,9 @@ export const RecommenderModal: React.FC = () => {
   if (!show || !enabled || !isPlaying) return null;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#040a18]/72 backdrop-blur-sm">
-      <div className="relative w-full max-w-2xl max-h-[85vh] rounded-2xl ms-panel flex flex-col overflow-hidden">
-        <div className="px-5 py-4 ms-header flex items-center justify-between">
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-4 bg-[#040a18]/72 backdrop-blur-sm">
+      <div className="relative w-full max-w-2xl max-h-[90dvh] rounded-2xl ms-panel flex flex-col overflow-hidden">
+        <div className="px-4 py-3 sm:px-5 sm:py-4 ms-header flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Compass className="w-5 h-5 text-[#f2cb74]" />
             <div>
@@ -248,7 +248,7 @@ export const RecommenderModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-3.5">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3 sm:space-y-3.5">
           {routes.length === 0 ? (
             <div className="py-12 text-center text-sm text-[#9cb7de]">
               牌局开始后即可点击分析当前最优做牌路线。
