@@ -43,6 +43,7 @@ const parlorFloorCache = new Map<TableTheme, THREE.CanvasTexture>();
 let parlorFloorNormalCache: THREE.CanvasTexture | null = null;
 const inkScreenCache = new Map<TableTheme, THREE.CanvasTexture>();
 let lanternPaperCache: THREE.CanvasTexture | null = null;
+let lanternFloorGlowCache: THREE.CanvasTexture | null = null;
 
 /**
  * Converts a grayscale heightmap canvas (white = high, black = recessed)
@@ -1107,5 +1108,29 @@ export function getLanternPaperTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   lanternPaperCache = tex;
+  return tex;
+}
+
+/** Soft warm amber radial floor glow decal replacing expensive dynamic PointLights */
+export function getLanternFloorGlowTexture(): THREE.CanvasTexture {
+  if (lanternFloorGlowCache) return lanternFloorGlowCache;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const rad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+  rad.addColorStop(0, 'rgba(255, 214, 140, 0.72)');
+  rad.addColorStop(0.32, 'rgba(255, 196, 112, 0.34)');
+  rad.addColorStop(0.68, 'rgba(255, 176, 86, 0.1)');
+  rad.addColorStop(1, 'rgba(255, 165, 70, 0)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  lanternFloorGlowCache = tex;
   return tex;
 }

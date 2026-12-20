@@ -86,8 +86,13 @@ function getInitialAOQuality(): AOQuality {
     if (isCoarse && Math.min(window.innerWidth, window.innerHeight) < 820) {
       return 'off';
     }
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+    if (cores <= 2) {
+      return 'off';
+    }
   }
-  return 'high';
+  // Default to balanced 'medium' (cached half-res GTAO + contact shadows + shader ground AO) for broad device smoothness
+  return 'medium';
 }
 
 function loadOrCreateToken(): string {
