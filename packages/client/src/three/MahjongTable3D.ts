@@ -500,8 +500,6 @@ export class MahjongTable3D {
   private contactShadowMat: THREE.MeshBasicMaterial;
   private contactShadowLiftedMat: THREE.MeshBasicMaterial;
   private wallSeamShadowMat: THREE.MeshBasicMaterial;
-  private wallIvoryMat: THREE.MeshStandardMaterial;
-  private wallBackMat: THREE.MeshStandardMaterial;
   private ivorySelectedMat: THREE.MeshStandardMaterial;
   private ivoryHighlightMat: THREE.MeshStandardMaterial;
   // Persistent pre-compiled transparent materials reused by discard drop animations (zero shader compile / clone stall)
@@ -536,8 +534,15 @@ export class MahjongTable3D {
   private wallSlots: WallStackSlot[] = [];
   private wallIvoryInst: THREE.InstancedMesh | null = null;
   private wallBackInst: THREE.InstancedMesh | null = null;
+  private wallBackArtInst: THREE.InstancedMesh | null = null;
   private wallGroundShadowInst: THREE.InstancedMesh | null = null;
   private wallSeamShadowInst: THREE.InstancedMesh | null = null;
+  private wallArtOffset = new THREE.Matrix4()
+    .makeTranslation(0, 0, -(TILE_D / 2 + 0.004))
+    .multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+  private wallTempMat = new THREE.Matrix4();
+  private lastWallHeadDrawn = 0;
+  private lastWallTailDrawn = 0;
   private dynamicRestShadowInst: THREE.InstancedMesh | null = null;
   private dynamicInstancedMeshes: THREE.InstancedMesh[] = [];
   private wallBuildKey = '';
@@ -724,22 +729,6 @@ export class MahjongTable3D {
       polygonOffsetUnits: -1,
     });
 
-    // Lightweight satin materials for the instanced 144-tile wall (no micro normal map / clearcoat overhead)
-    this.wallIvoryMat = this.applyTableGroundAO(
-      new THREE.MeshStandardMaterial({
-        color: 0xf0e6d2,
-        roughness: 0.42,
-        metalness: 0.01,
-      })
-    );
-    this.wallBackMat = this.applyTableGroundAO(
-      new THREE.MeshStandardMaterial({
-        color: theme.back,
-        roughness: 0.3,
-        metalness: 0.03,
-      })
-    );
-
     // Shared tactile satin/matte PBR materials (MeshStandardMaterial avoids clearcoat's dual-lobe fragment cost on integrated/mobile GPUs)
     const ivoryNormal = getIvoryMicroNormalMap();
     this.ivorySelectedMat = this.applyTableGroundAO(
@@ -855,12 +844,14 @@ export class MahjongTable3D {
         this.disposeMaterialsForTheme(ev.themeId);
         if (this.isThemeActiveOnTable(ev.themeId)) {
           prewarmTileThemeTextures(ev.themeId);
+          this.applyWallStyle();
           if (this.currentState && !this.openingCeremony) {
             this.rebuildDynamicMeshes();
           }
         }
       } else if (ev.type === 'deleted' && ev.themeId) {
         this.disposeMaterialsForTheme(ev.themeId);
+        this.applyWallStyle();
         if (this.currentState && !this.openingCeremony) {
           this.rebuildDynamicMeshes();
         }
@@ -2066,7 +2057,6 @@ if ( uTableGroundAO > 0.001 ) {
     }
     this.feltMat.map = getFeltTexture(themeName);
     this.feltMat.needsUpdate = true;
-    this.wallBackMat.color.setHex(t.back);
     if (this.parlorFloorMat) {
       this.parlorFloorMat.map = getParlorFloorTexture(themeName);
       this.parlorFloorMat.needsUpdate = true;
@@ -2092,6 +2082,7 @@ if ( uTableGroundAO > 0.001 ) {
     this.tileTheme = tileTheme;
     this.updatePinnedThemes();
     prewarmTileThemeTextures(tileTheme);
+    this.applyWallStyle();
     if (this.currentState && !this.openingCeremony) {
       this.rebuildDynamicMeshes();
     }
@@ -2100,6 +2091,7 @@ if ( uTableGroundAO > 0.001 ) {
   public setCustomBackColor(hex: string): void {
     if (this.customBackColor === hex) return;
     this.customBackColor = hex;
+    this.applyWallStyle();
     if (this.currentState && !this.openingCeremony) {
       this.rebuildDynamicMeshes();
     }
@@ -2537,12 +2529,72 @@ if ( uTableGroundAO > 0.001 ) {
   private disposeWallInstances(): void {
     this.wallIvoryInst?.dispose();
     this.wallBackInst?.dispose();
+    this.wallBackArtInst?.dispose();
     this.wallGroundShadowInst?.dispose();
     this.wallSeamShadowInst?.dispose();
     this.wallIvoryInst = null;
     this.wallBackInst = null;
+    this.wallBackArtInst = null;
     this.wallGroundShadowInst = null;
     this.wallSeamShadowInst = null;
+  }
+
+  /** The wall follows the local player's chosen tile theme so their preferred tile backs are visible */
+  private getWallStyle(): { tileTheme: TileThemeId; backColor: string } {
+    const state = this.currentState;
+    if (state && state.mySeat !== null && state.mySeat !== undefined) {
+      return this.getSeatStyle(state.mySeat);
+    }
+    return {
+      tileTheme: this.tileTheme,
+      backColor: this.customBackColor,
+    };
+  }
+
+  /** Keeps wall body, back cap and themed back artwork in sync with the local player's selected theme */
+  private applyWallStyle(): void {
+    if (!this.wallIvoryInst || !this.wallBackInst) return;
+    const style = this.getWallStyle();
+    const ivoryMat = this.getIvoryBodyMaterial(style.tileTheme);
+    const backMat = this.getBackCapMaterial(style.tileTheme, style.backColor);
+    let changed = false;
+    if (this.wallIvoryInst.material !== ivoryMat) {
+      this.wallIvoryInst.material = ivoryMat;
+      changed = true;
+    }
+    if (this.wallBackInst.material !== backMat) {
+      this.wallBackInst.material = backMat;
+      changed = true;
+    }
+
+    const artMat = this.getBackArtworkMaterial(style.tileTheme);
+    const instCount = this.wallSlots.length * 2;
+    if (!artMat) {
+      if (this.wallBackArtInst) {
+        this.wallGroup.remove(this.wallBackArtInst);
+        this.wallBackArtInst.dispose();
+        this.wallBackArtInst = null;
+        changed = true;
+      }
+    } else if (!this.wallBackArtInst || this.wallBackArtInst.count !== instCount) {
+      if (this.wallBackArtInst) {
+        this.wallGroup.remove(this.wallBackArtInst);
+        this.wallBackArtInst.dispose();
+      }
+      const inst = new THREE.InstancedMesh(this.facePlateGeo, artMat, instCount);
+      inst.receiveShadow = true;
+      inst.frustumCulled = false;
+      enableAOLayer(inst);
+      this.wallBackArtInst = inst;
+      this.wallGroup.add(inst);
+      this.applyWallVisibility(this.lastWallHeadDrawn, this.lastWallTailDrawn);
+      changed = true;
+    } else if (this.wallBackArtInst.material !== artMat) {
+      this.wallBackArtInst.material = artMat;
+      changed = true;
+    }
+
+    if (changed) this.markSceneDirty(true, true);
   }
 
   private disposeDynamicInstances(): void {
@@ -2646,13 +2698,22 @@ if ( uTableGroundAO > 0.001 ) {
       }
 
       const instCount = totalStacks * 2;
-      this.wallIvoryInst = new THREE.InstancedMesh(this.ivoryBodyGeo, this.wallIvoryMat, instCount);
+      const wallStyle = this.getWallStyle();
+      this.wallIvoryInst = new THREE.InstancedMesh(
+        this.ivoryBodyGeo,
+        this.getIvoryBodyMaterial(wallStyle.tileTheme),
+        instCount
+      );
       this.wallIvoryInst.castShadow = true;
       this.wallIvoryInst.receiveShadow = true;
       this.wallIvoryInst.frustumCulled = false;
       enableAOLayer(this.wallIvoryInst);
 
-      this.wallBackInst = new THREE.InstancedMesh(this.jadeBackGeo, this.wallBackMat, instCount);
+      this.wallBackInst = new THREE.InstancedMesh(
+        this.jadeBackGeo,
+        this.getBackCapMaterial(wallStyle.tileTheme, wallStyle.backColor),
+        instCount
+      );
       this.wallBackInst.castShadow = true;
       this.wallBackInst.receiveShadow = true;
       this.wallBackInst.frustumCulled = false;
@@ -2680,6 +2741,8 @@ if ( uTableGroundAO > 0.001 ) {
       );
     }
 
+    this.applyWallStyle();
+
     const totalDrawn = Math.max(0, state.wallTotal - state.wallRemaining);
     const tailDrawn = Math.min(totalDrawn, Math.max(0, state.wallTailDrawn ?? 0));
     const headDrawn =
@@ -2697,6 +2760,8 @@ if ( uTableGroundAO > 0.001 ) {
 
   /** Updates per-tile visibility in-place via InstancedMesh matrices (top tile drawn BEFORE bottom tile!) */
   private applyWallVisibility(headDrawn: number, tailDrawn: number): void {
+    this.lastWallHeadDrawn = headDrawn;
+    this.lastWallTailDrawn = tailDrawn;
     const totalStacks = this.wallSlots.length;
     if (
       totalStacks === 0 ||
@@ -2740,12 +2805,19 @@ if ( uTableGroundAO > 0.001 ) {
       this.wallBackInst.setMatrixAt(baseIdx, bMat);
       this.wallIvoryInst.setMatrixAt(baseIdx + 1, tMat);
       this.wallBackInst.setMatrixAt(baseIdx + 1, tMat);
+      if (this.wallBackArtInst) {
+        this.wallTempMat.copy(bMat).multiply(this.wallArtOffset);
+        this.wallBackArtInst.setMatrixAt(baseIdx, this.wallTempMat);
+        this.wallTempMat.copy(tMat).multiply(this.wallArtOffset);
+        this.wallBackArtInst.setMatrixAt(baseIdx + 1, this.wallTempMat);
+      }
       this.wallGroundShadowInst.setMatrixAt(s, b || tp ? slot.groundShadowMatrix : ZERO_MATRIX);
       this.wallSeamShadowInst.setMatrixAt(s, b && tp ? slot.seamShadowMatrix : ZERO_MATRIX);
     }
 
     this.wallIvoryInst.instanceMatrix.needsUpdate = true;
     this.wallBackInst.instanceMatrix.needsUpdate = true;
+    if (this.wallBackArtInst) this.wallBackArtInst.instanceMatrix.needsUpdate = true;
     this.wallGroundShadowInst.instanceMatrix.needsUpdate = true;
     this.wallSeamShadowInst.instanceMatrix.needsUpdate = true;
     this.markSceneDirty(true, true);
@@ -4366,8 +4438,6 @@ if ( uTableGroundAO > 0.001 ) {
     this.contactShadowMat.dispose();
     this.contactShadowLiftedMat.dispose();
     this.wallSeamShadowMat.dispose();
-    this.wallIvoryMat.dispose();
-    this.wallBackMat.dispose();
     this.ivorySelectedMat.dispose();
     this.ivoryHighlightMat.dispose();
     this.feltMat.dispose();
