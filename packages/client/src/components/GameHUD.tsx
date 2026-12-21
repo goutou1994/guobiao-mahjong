@@ -23,7 +23,6 @@ import {
   UserPlus,
   Volume2,
   VolumeX,
-  Wand2,
   WifiOff,
   Wrench,
 } from 'lucide-react';
@@ -978,28 +977,17 @@ export const GameHUD: React.FC = () => {
                     );
                   })}
 
-                  <div className="pt-1.5 border-t border-[#d4a955]/25 grid grid-cols-2 gap-1.5">
+                  <div className="pt-1.5 border-t border-[#d4a955]/25">
                     <button
                       type="button"
                       onClick={() => {
                         setShowTileThemeMenu(false);
                         openThemeLibrary('library');
                       }}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#142d5c] hover:bg-[#1b3d7a] border border-[#d4a955]/45 text-[11px] font-bold text-[#fce4a6] inline-flex items-center justify-center gap-1"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#142d5c] hover:bg-[#1b3d7a] border border-[#d4a955]/45 text-[11px] font-bold text-[#fce4a6] inline-flex items-center justify-center gap-1"
                     >
                       <Library className="w-3.5 h-3.5" />
                       <span>主题库 ({themeCatalog.length})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowTileThemeMenu(false);
-                        openThemeLibrary('create');
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg ms-btn-gold text-[11px] font-extrabold inline-flex items-center justify-center gap-1"
-                    >
-                      <Wand2 className="w-3.5 h-3.5" />
-                      <span>AI 创作</span>
                     </button>
                   </div>
 
