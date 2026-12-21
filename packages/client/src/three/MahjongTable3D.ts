@@ -500,6 +500,8 @@ export class MahjongTable3D {
   private contactShadowMat: THREE.MeshBasicMaterial;
   private contactShadowLiftedMat: THREE.MeshBasicMaterial;
   private wallSeamShadowMat: THREE.MeshBasicMaterial;
+  private wallIvoryMat: THREE.MeshStandardMaterial;
+  private wallBackMat: THREE.MeshStandardMaterial;
   private ivorySelectedMat: THREE.MeshStandardMaterial;
   private ivoryHighlightMat: THREE.MeshStandardMaterial;
   // Persistent pre-compiled transparent materials reused by discard drop animations (zero shader compile / clone stall)
@@ -728,6 +730,22 @@ export class MahjongTable3D {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
+
+    // Original wall materials used when the local player keeps the classic tile theme
+    this.wallIvoryMat = this.applyTableGroundAO(
+      new THREE.MeshStandardMaterial({
+        color: 0xf0e6d2,
+        roughness: 0.42,
+        metalness: 0.01,
+      })
+    );
+    this.wallBackMat = this.applyTableGroundAO(
+      new THREE.MeshStandardMaterial({
+        color: theme.back,
+        roughness: 0.3,
+        metalness: 0.03,
+      })
+    );
 
     // Shared tactile satin/matte PBR materials (MeshStandardMaterial avoids clearcoat's dual-lobe fragment cost on integrated/mobile GPUs)
     const ivoryNormal = getIvoryMicroNormalMap();
@@ -2057,6 +2075,8 @@ if ( uTableGroundAO > 0.001 ) {
     }
     this.feltMat.map = getFeltTexture(themeName);
     this.feltMat.needsUpdate = true;
+    this.wallBackMat.color.setHex(t.back);
+    this.applyWallStyle();
     if (this.parlorFloorMat) {
       this.parlorFloorMat.map = getParlorFloorTexture(themeName);
       this.parlorFloorMat.needsUpdate = true;
@@ -2555,8 +2575,14 @@ if ( uTableGroundAO > 0.001 ) {
   private applyWallStyle(): void {
     if (!this.wallIvoryInst || !this.wallBackInst) return;
     const style = this.getWallStyle();
-    const ivoryMat = this.getIvoryBodyMaterial(style.tileTheme);
-    const backMat = this.getBackCapMaterial(style.tileTheme, style.backColor);
+    // Classic keeps the original wall look (table-theme back color, ignoring custom personal back color)
+    const useClassicWall = style.tileTheme === 'classic';
+    const ivoryMat = useClassicWall
+      ? this.wallIvoryMat
+      : this.getIvoryBodyMaterial(style.tileTheme);
+    const backMat = useClassicWall
+      ? this.wallBackMat
+      : this.getBackCapMaterial(style.tileTheme, style.backColor);
     let changed = false;
     if (this.wallIvoryInst.material !== ivoryMat) {
       this.wallIvoryInst.material = ivoryMat;
@@ -2567,7 +2593,7 @@ if ( uTableGroundAO > 0.001 ) {
       changed = true;
     }
 
-    const artMat = this.getBackArtworkMaterial(style.tileTheme);
+    const artMat = useClassicWall ? null : this.getBackArtworkMaterial(style.tileTheme);
     const instCount = this.wallSlots.length * 2;
     if (!artMat) {
       if (this.wallBackArtInst) {
@@ -2699,9 +2725,10 @@ if ( uTableGroundAO > 0.001 ) {
 
       const instCount = totalStacks * 2;
       const wallStyle = this.getWallStyle();
+      const useClassicWall = wallStyle.tileTheme === 'classic';
       this.wallIvoryInst = new THREE.InstancedMesh(
         this.ivoryBodyGeo,
-        this.getIvoryBodyMaterial(wallStyle.tileTheme),
+        useClassicWall ? this.wallIvoryMat : this.getIvoryBodyMaterial(wallStyle.tileTheme),
         instCount
       );
       this.wallIvoryInst.castShadow = true;
@@ -2711,7 +2738,9 @@ if ( uTableGroundAO > 0.001 ) {
 
       this.wallBackInst = new THREE.InstancedMesh(
         this.jadeBackGeo,
-        this.getBackCapMaterial(wallStyle.tileTheme, wallStyle.backColor),
+        useClassicWall
+          ? this.wallBackMat
+          : this.getBackCapMaterial(wallStyle.tileTheme, wallStyle.backColor),
         instCount
       );
       this.wallBackInst.castShadow = true;
@@ -4438,6 +4467,8 @@ if ( uTableGroundAO > 0.001 ) {
     this.contactShadowMat.dispose();
     this.contactShadowLiftedMat.dispose();
     this.wallSeamShadowMat.dispose();
+    this.wallIvoryMat.dispose();
+    this.wallBackMat.dispose();
     this.ivorySelectedMat.dispose();
     this.ivoryHighlightMat.dispose();
     this.feltMat.dispose();
