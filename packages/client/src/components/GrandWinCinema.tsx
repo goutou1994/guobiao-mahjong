@@ -73,9 +73,9 @@ function getVisualSpec(fan: MatchedFan): CinemaVisualSpec {
   if (id === 'da_si_xi' || id === 'xiao_si_xi') {
     return {
       theme: 'winds',
-      badge: fan.points >= 88 ? '八十八番 · 绝世役满' : '六十四番 · 传说大番',
-      subtitle: '四风御天 · 苍龙破晓',
-      seal: '风神',
+      badge: fan.points >= 88 ? '八十八番 · 顶番和牌' : '六十四番 · 高番和牌',
+      subtitle: '四风齐聚 · 风云际会',
+      seal: '四喜',
       bgInner: '#083a34',
       bgOuter: '#030c18',
       primary: '#34d399',
@@ -90,9 +90,9 @@ function getVisualSpec(fan: MatchedFan): CinemaVisualSpec {
   if (id === 'da_san_yuan' || id === 'xiao_san_yuan') {
     return {
       theme: 'dragons',
-      badge: fan.points >= 88 ? '八十八番 · 绝世役满' : '六十四番 · 传说大番',
-      subtitle: '三元耀世 · 圣印合鸣',
-      seal: '龙印',
+      badge: fan.points >= 88 ? '八十八番 · 顶番和牌' : '六十四番 · 高番和牌',
+      subtitle: '中发白齐聚 · 三元成和',
+      seal: '三元',
       bgInner: '#4c1118',
       bgOuter: '#090717',
       primary: '#fbbf24',
@@ -107,9 +107,9 @@ function getVisualSpec(fan: MatchedFan): CinemaVisualSpec {
   if (id === 'shi_san_yao') {
     return {
       theme: 'thirteen',
-      badge: '八十八番 · 绝世役满',
-      subtitle: '国士无双 · 十三星陨',
-      seal: '国士',
+      badge: '八十八番 · 顶番和牌',
+      subtitle: '幺九齐备 · 十三幺成和',
+      seal: '幺九',
       bgInner: '#3b154d',
       bgOuter: '#060714',
       primary: '#f59e0b',
@@ -124,9 +124,9 @@ function getVisualSpec(fan: MatchedFan): CinemaVisualSpec {
   if (id === 'jiu_lian_bao_deng') {
     return {
       theme: 'lotus',
-      badge: '八十八番 · 绝世役满',
-      subtitle: '九莲华灯 · 鎏金天灯',
-      seal: '天灯',
+      badge: '八十八番 · 顶番和牌',
+      subtitle: '九莲宝灯 · 九面听和',
+      seal: '九莲',
       bgInner: '#4a280a',
       bgOuter: '#0a0714',
       primary: '#fde047',
@@ -141,9 +141,9 @@ function getVisualSpec(fan: MatchedFan): CinemaVisualSpec {
   if (id === 'lv_yi_se') {
     return {
       theme: 'green',
-      badge: '八十八番 · 绝世役满',
-      subtitle: '翡翠秘境 · 万竹生辉',
-      seal: '翡翠',
+      badge: '八十八番 · 顶番和牌',
+      subtitle: '满目青翠 · 绿一色成和',
+      seal: '青翠',
       bgInner: '#064e2e',
       bgOuter: '#02120c',
       primary: '#4ade80',
@@ -158,9 +158,9 @@ function getVisualSpec(fan: MatchedFan): CinemaVisualSpec {
   if (id === 'lian_qi_dui' || id === 'qi_dui' || id === 'qi_xing_bu_kao') {
     return {
       theme: 'pairs',
-      badge: fan.points >= 88 ? '八十八番 · 绝世役满' : `${fan.points}番 · 华丽大番`,
-      subtitle: '七星连珠 · 璀璨星环',
-      seal: '星辉',
+      badge: fan.points >= 88 ? '八十八番 · 顶番和牌' : `${fan.points}番 · 大番和牌`,
+      subtitle: id === 'qi_xing_bu_kao' ? '七星齐聚 · 奇牌成和' : '七对成双 · 巧手和牌',
+      seal: id === 'qi_xing_bu_kao' ? '七星' : '七对',
       bgInner: '#241a5e',
       bgOuter: '#060918',
       primary: '#a78bfa',
@@ -176,14 +176,12 @@ function getVisualSpec(fan: MatchedFan): CinemaVisualSpec {
     theme: 'imperial',
     badge:
       fan.points >= 88
-        ? '八十八番 · 绝世役满'
+        ? '八十八番 · 顶番和牌'
         : fan.points >= 64
-          ? '六十四番 · 传说大番'
-          : fan.points >= 32
-            ? `${fan.points}番 · 御金大满贯`
-            : `${fan.points}番 · 华丽满贯`,
-    subtitle: '御蓝金辉 · 绝世和牌',
-    seal: fan.points >= 64 ? '役满' : '满贯',
+          ? '六十四番 · 高番和牌'
+          : `${fan.points}番 · 大番和牌`,
+    subtitle: '高番成和 · 大获全胜',
+    seal: fan.points >= 64 ? '顶番' : '大番',
     bgInner: '#122c5c',
     bgOuter: '#050b1a',
     primary: '#f5cf72',
@@ -567,7 +565,7 @@ export const GrandWinCinema: React.FC<GrandWinCinemaProps> = ({ payload, onFinis
           )}
           <div className="text-left">
             <div className="text-xs text-[#9ec0ee] font-semibold">
-              {payload.isSelfDraw ? '自摸绝和' : '荣和制胜'}
+              {payload.isSelfDraw ? '自摸和牌' : '点炮和牌'}
             </div>
             <div className="text-base font-black text-[#fff6df] tracking-wide">
               {payload.winnerName}

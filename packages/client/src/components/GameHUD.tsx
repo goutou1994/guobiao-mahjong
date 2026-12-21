@@ -62,16 +62,16 @@ const CAMERA_LABELS: Record<CameraPreset, string> = {
 
 const THEME_CYCLE: TableTheme[] = ['emerald', 'jade', 'indigo'];
 const THEME_LABELS: Record<TableTheme, string> = {
-  emerald: '祖母绿桌',
-  jade: '碧青玉桌',
-  indigo: '御蓝曜桌',
+  emerald: '翡翠绿',
+  jade: '青玉蓝',
+  indigo: '深海蓝',
 };
 
 const AO_CYCLE: AOQuality[] = ['high', 'medium', 'off'];
 const AO_LABELS: Record<AOQuality, string> = {
-  high: 'AO 高',
-  medium: 'AO 标准',
-  off: 'AO 关',
+  high: '光影 高',
+  medium: '光影 标准',
+  off: '光影 关',
 };
 
 export const GameHUD: React.FC = () => {
@@ -248,7 +248,7 @@ export const GameHUD: React.FC = () => {
   const handleInstallPwa = async () => {
     const outcome = await promptInstall();
     if (outcome === 'accepted') {
-      showToast('正在安装「国标麻将3D」到您的设备...');
+      showToast('正在安装「中国国标麻将」到您的设备...');
     }
   };
 
@@ -257,10 +257,10 @@ export const GameHUD: React.FC = () => {
     setAoQuality(next);
     showToast(
       next === 'high'
-        ? '环境光遮蔽：高（GTAO + 接触阴影）'
+        ? '光影效果：高'
         : next === 'medium'
-          ? '环境光遮蔽：标准（性能均衡）'
-          : '环境光遮蔽：已关闭'
+          ? '光影效果：标准'
+          : '光影效果：已关闭'
     );
   };
 
@@ -643,7 +643,7 @@ export const GameHUD: React.FC = () => {
                       className="w-full px-3 py-2 rounded-xl ms-btn-gold font-extrabold flex items-center justify-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>安装为桌面应用 (PWA)</span>
+                      <span>安装到桌面</span>
                     </button>
                   )}
 
@@ -942,7 +942,7 @@ export const GameHUD: React.FC = () => {
                   className="fixed inset-0 z-40"
                   onClick={() => setShowTileThemeMenu(false)}
                 />
-                <div className="absolute right-0 mt-2 w-72 p-2.5 rounded-2xl ms-panel z-50 space-y-1.5">
+                <div className="absolute right-0 mt-2 w-64 p-2.5 rounded-2xl ms-panel z-50 space-y-1.5">
                   <div className="px-2 py-0.5 flex items-center justify-between">
                     <span className="text-[11px] font-bold text-[#f3d68f]">我的麻将主题</span>
                     <span className="text-[10px] text-[#8bc2ff]">全桌可见 · 仅换自己</span>
@@ -959,26 +959,21 @@ export const GameHUD: React.FC = () => {
                         onClick={() => {
                           setTileTheme(t.id);
                           if (t.id !== 'classic') setShowTileThemeMenu(false);
-                          showToast(`已切换我的麻将风格：${t.name}`);
+                          showToast(`已切换麻将主题：${t.name}`);
                         }}
-                        className={`w-full p-2 rounded-xl text-left flex items-start gap-2.5 transition-colors ${
+                        className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors ${
                           active
                             ? 'bg-[#1e3f7d]/90 border border-[#f2cb74]/80'
                             : 'hover:bg-[#132954]/80 border border-transparent'
                         }`}
                       >
                         <span
-                          className="w-5 h-5 mt-0.5 rounded-full shrink-0 border border-white/50 shadow"
+                          className="w-4 h-4 rounded-full shrink-0 border border-white/50 shadow"
                           style={{ background: swatchBg }}
                         />
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-[#fff6e0] truncate">
-                            {t.id === 'classic' ? '原版（经典国风 · 可调牌背色）' : t.name}
-                          </div>
-                          <div className="text-[10px] text-[#9cb7de] leading-snug mt-0.5 line-clamp-1">
-                            {t.description}
-                          </div>
-                        </div>
+                        <span className="text-xs font-bold text-[#fff6e0] truncate">
+                          {t.id === 'classic' ? '原版（可调牌背色）' : t.name}
+                        </span>
                       </button>
                     );
                   })}
@@ -1059,7 +1054,7 @@ export const GameHUD: React.FC = () => {
                 setShowTileThemeMenu(false);
                 setShowDisplayMenu((v) => !v);
               }}
-              title="画面、视角、桌布、AO 画质与音效设置"
+              title="画面、视角、桌布与音效设置"
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl ms-btn-navy text-xs font-semibold whitespace-nowrap"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#f2cb74]" />
@@ -1083,7 +1078,7 @@ export const GameHUD: React.FC = () => {
                     >
                       <span className="inline-flex items-center gap-1.5 text-[#c7daf5]">
                         <Camera className="w-3.5 h-3.5 text-[#f2cb74]" />
-                        3D 视角
+                        视角
                       </span>
                       <span className="text-[#fae2a3] font-bold">{CAMERA_LABELS[cameraPreset]}</span>
                     </button>
@@ -1111,9 +1106,11 @@ export const GameHUD: React.FC = () => {
                             aoQuality === 'off' ? 'text-slate-400' : 'text-[#f2cb74]'
                           }`}
                         />
-                        环境光遮蔽
+                        光影效果
                       </span>
-                      <span className="text-[#fae2a3] font-bold">{AO_LABELS[aoQuality]}</span>
+                      <span className="text-[#fae2a3] font-bold">
+                        {aoQuality === 'high' ? '高' : aoQuality === 'medium' ? '标准' : '关'}
+                      </span>
                     </button>
                   </div>
 
@@ -1159,7 +1156,7 @@ export const GameHUD: React.FC = () => {
                         className="w-full py-1.5 rounded-xl ms-btn-gold text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>安装为桌面应用 (PWA)</span>
+                        <span>安装到桌面</span>
                       </button>
                     )}
                   </div>

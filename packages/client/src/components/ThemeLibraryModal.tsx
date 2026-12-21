@@ -152,7 +152,7 @@ export const ThemeLibraryModal: React.FC = () => {
   }, [showThemeLibrary, initialTab]);
 
   const promptText = useMemo(
-    () => generateThemeCreatorPrompt(ideaInput, playerName || '雀士'),
+    () => generateThemeCreatorPrompt(ideaInput, playerName || '玩家'),
     [ideaInput, playerName]
   );
 
@@ -403,13 +403,13 @@ export const ThemeLibraryModal: React.FC = () => {
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-extrabold text-[#fff4d4] leading-tight flex items-center gap-2">
-                <span>麻将视觉主题库</span>
+                <span>麻将主题库</span>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#153061] border border-[#d4a955]/40 text-[#f3d68f]">
-                  共 {catalog.length} 套 · 按需懒加载
+                  共 {catalog.length} 套
                 </span>
               </h2>
               <p className="text-[11px] text-[#9eb9e2]">
-                每人自选、全桌可见 · 支持复制 AI 提示词创作并上传共享（单文件 JSON / ZIP 贴图包）
+                每人自选、全桌可见 · 支持 AI 创作并上传共享
               </p>
             </div>
           </div>

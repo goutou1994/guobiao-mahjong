@@ -439,7 +439,7 @@ export const GmDebugModal: React.FC = () => {
           <div className="space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-bold text-[#f3d68f]">
               <Flame className="w-4 h-4 text-[#f59e0b]" />
-              <span>役满 & 大牌型专属演出（真实 81 番算番生成）</span>
+              <span>高番牌型专属演出（按 81 番规则实时算番）</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {GRAND_PRESETS.map((p) => (

@@ -582,7 +582,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     // Do not persist fallback/offline name into online STORAGE_NAME_KEY/playerName, so returning to
     // online mode will not falsely auto-join a seat for unseated/spectator users.
     const savedOfflineName = localStorage.getItem(STORAGE_OFFLINE_NAME_KEY) || '';
-    const finalName = (nameArg ?? '').trim() || savedOfflineName.trim() || playerName.trim() || '单机雀士';
+    const finalName = (nameArg ?? '').trim() || savedOfflineName.trim() || playerName.trim() || '玩家';
 
     if (offlineController) {
       offlineController.dispose();
@@ -677,7 +677,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   updateOfflineName: (nameArg) => {
     const { offlineMode, playerAvatar, tileTheme, customBackColor } = get();
     if (!offlineMode || !offlineController) return;
-    const finalName = nameArg.trim().slice(0, 14) || '单机雀士';
+    const finalName = nameArg.trim().slice(0, 14) || '玩家';
     localStorage.setItem(STORAGE_OFFLINE_NAME_KEY, finalName);
     offlineController.updateProfile(finalName, playerAvatar, tileTheme, customBackColor);
   },

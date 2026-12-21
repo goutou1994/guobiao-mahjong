@@ -12,30 +12,30 @@ function getTierBadge(totalFan: number, topFanPoints: number): {
 } {
   if (topFanPoints >= 88 || totalFan >= 88) {
     return {
-      label: '绝世役满',
+      label: '88番顶番',
       gradient: 'from-[#fff6cc] via-[#facc15] to-[#dc2626]',
     };
   }
   if (topFanPoints >= 64 || totalFan >= 64) {
     return {
-      label: '传说极番',
+      label: '64番大牌',
       gradient: 'from-[#fff1c2] via-[#f59e0b] to-[#b91c1c]',
     };
   }
   if (topFanPoints >= 32 || totalFan >= 32) {
     return {
-      label: '御金大满贯',
+      label: '高番和牌',
       gradient: 'from-[#fae2a3] via-[#e2a944] to-[#a86a18]',
     };
   }
   if (topFanPoints >= 24 || totalFan >= 24) {
     return {
-      label: '华丽满贯',
+      label: '大番和牌',
       gradient: 'from-[#e0f2fe] via-[#60a5fa] to-[#2563eb]',
     };
   }
   return {
-    label: '荣和计番',
+    label: '和牌计番',
     gradient: 'from-[#fae2a3] to-[#c99233]',
   };
 }
@@ -172,10 +172,10 @@ export const SettlementModal: React.FC = () => {
                   style={{ fontFamily: '"KaiTi", "STKaiti", serif' }}
                 >
                   {isMatchEnd
-                    ? '全场比赛结束 · 荣膺结算'
+                    ? '比赛结束 · 最终结算'
                     : settlement.isDraw
                       ? `第 ${settlement.roundNumber} 盘 · 荒庄流局`
-                      : `第 ${settlement.roundNumber} 盘 · 荣和计番`}
+                      : `第 ${settlement.roundNumber} 盘 · 和牌结算`}
                 </h2>
                 {tier && (
                   <span
@@ -271,7 +271,7 @@ export const SettlementModal: React.FC = () => {
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="px-2.5 py-0.5 rounded-full bg-gradient-to-b from-[#fae2a3] to-[#c99233] text-[#1c1205] text-xs font-black shadow">
-                            {w.isSelfDraw ? '自摸和牌' : '点炮荣和'}
+                            {w.isSelfDraw ? '自摸和牌' : '点炮和牌'}
                           </span>
                           <span className="text-lg font-black text-[#fff7e2] tracking-wide">
                             {winnerPlayer?.name ?? `座位${w.seat + 1}`}
@@ -398,7 +398,7 @@ export const SettlementModal: React.FC = () => {
           {/* Ceremonial 4-Player Scoreboard */}
           <div className="space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-bold text-[#f3d68f]">
-              <span>◆ {isMatchEnd ? '最终雀士荣耀榜' : '本盘得分变动与总榜'}</span>
+              <span>◆ {isMatchEnd ? '最终积分榜' : '本盘得分与总分'}</span>
               <div className="flex-1 ms-divider" />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

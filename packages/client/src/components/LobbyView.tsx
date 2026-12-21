@@ -67,7 +67,7 @@ export const LobbyView: React.FC = () => {
   const [nameInput, setNameInput] = useState(
     playerName || `牌友${Math.floor(Math.random() * 90 + 10)}`
   );
-  const [offlineNameInput, setOfflineNameInput] = useState(playerName || '单机雀士');
+  const [offlineNameInput, setOfflineNameInput] = useState(playerName || '玩家');
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
   const themeVersion = useSyncExternalStore(subscribeThemes, getThemeVersion, getThemeVersion);
@@ -194,7 +194,7 @@ export const LobbyView: React.FC = () => {
   const handleInstallPwa = async () => {
     const outcome = await promptInstall();
     if (outcome === 'accepted') {
-      showToast('正在安装「国标麻将3D」到您的设备...');
+      showToast('正在安装「中国国标麻将」到您的设备...');
     }
   };
 
@@ -220,18 +220,15 @@ export const LobbyView: React.FC = () => {
         <div className="px-4 py-2 sm:px-5 sm:py-2.5 ms-header flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#d9a84e]/20 text-[#fae09e] border border-[#e5c176]/55 tracking-wider">
-                ◆ MCR 81番 ◆
-              </span>
               <h1
                 className="text-base sm:text-lg font-black tracking-wider ms-title-gold"
                 style={{ fontFamily: '"KaiTi", "STKaiti", "Songti SC", "Microsoft YaHei", serif' }}
               >
-                中国国标麻将 · 御蓝雅集
+                中国国标麻将
               </h1>
             </div>
             <p className="text-[10px] sm:text-[11px] text-[#9cb7de]">
-              8 番起和（花牌不计起和）· 完整 81 番实时算番 · 可扩展麻将主题库与 AI 创作
+              8 番起和（花牌不计入起和）· 完整 81 番计番
             </p>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 text-xs flex-wrap">
@@ -300,7 +297,7 @@ export const LobbyView: React.FC = () => {
                   }`}
                 >
                   <Wifi className="w-3.5 h-3.5" />
-                  {connected ? '对局殿堂已连接' : '重连中...'}
+                  {connected ? '已连接' : '重连中...'}
                 </span>
               </>
             )}
@@ -334,14 +331,14 @@ export const LobbyView: React.FC = () => {
                   onChange={(e) => setNameInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && joinRoom(nameInput)}
                   maxLength={14}
-                  placeholder="输入你的雅号昵称"
+                  placeholder="输入你的昵称"
                   className="flex-1 min-w-[140px] px-3.5 py-2 rounded-lg bg-[#071126] border border-[#d4a955]/40 text-[#f8f1e0] text-sm placeholder:text-[#6e8ab5] focus:outline-none focus:border-[#f5d58c]"
                 />
                 <button
                   onClick={() => joinRoom(nameInput)}
                   className="px-5 py-2 rounded-lg ms-btn-gold font-extrabold text-sm tracking-wide"
                 >
-                  入座对弈
+                  入座
                 </button>
               </div>
             ) : (
@@ -428,7 +425,7 @@ export const LobbyView: React.FC = () => {
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg ms-btn-navy text-xs font-bold"
                   >
                     <Plus className="w-3.5 h-3.5 text-[#f0ce7e]" />
-                    <span>添加 AI 雀士补位</span>
+                    <span>添加 AI 补位</span>
                   </button>
                 )}
               </div>
@@ -484,7 +481,7 @@ export const LobbyView: React.FC = () => {
                             <span>
                               {p
                                 ? p.isBot
-                                  ? 'AI 雀士'
+                                  ? 'AI 玩家'
                                   : p.connected
                                     ? `${WIND_NAMES[seatIdx]}位 · 就绪`
                                     : '已离线'
@@ -658,7 +655,7 @@ export const LobbyView: React.FC = () => {
               <div className="px-3.5 py-2.5 rounded-xl bg-emerald-950/45 border border-emerald-400/35 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100">
                 <div className="flex items-center gap-2">
                   <WifiOff className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span>当前为本地离线单机大厅：已自动补齐 3 位 AI，可自由配置规则后开局，出牌与响应均不限时。</span>
+                  <span>当前为单机模式：已自动补齐 3 位 AI，不限时，调整规则后即可开局。</span>
                 </div>
               </div>
             ) : inviteGate?.enabled ? (
@@ -710,7 +707,7 @@ export const LobbyView: React.FC = () => {
                       </button>
                     </div>
                     <p className="text-[10px] text-[#84a2ce]">
-                      直接访问端口将被静默拒绝（404）；好友点击此链接后自动获得通行凭证并跳转大厅。更换链接不会踢出已入座好友。
+                      好友点击此链接即可加入大厅；更换链接不会影响已入座好友。
                     </p>
                   </div>
                 ) : (
@@ -749,7 +746,7 @@ export const LobbyView: React.FC = () => {
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#f3d68f]">
                 <Settings2 className="w-4 h-4 text-[#f5cf72]" />
-                <span>对局规则设定 {!isHost && '（由房主设定）'}</span>
+                <span>房间规则 {!isHost && '（由房主设定）'}</span>
               </div>
 
               <div className="ms-divider" />
@@ -911,9 +908,9 @@ export const LobbyView: React.FC = () => {
                   <Play className="w-4 h-4 fill-current" />
                   {seatedCount === 4
                     ? offlineMode
-                      ? '开启离线人机对局'
-                      : '开启国标对局'
-                    : `还差 ${4 - seatedCount} 位雀士（可添加 AI 补位）`}
+                      ? '开始单机对局'
+                      : '开始对局'
+                    : `还差 ${4 - seatedCount} 人（可添加 AI 补位）`}
                 </button>
               ) : (
                 <div className="w-full py-2.5 rounded-xl bg-[#071226]/90 border border-[#d4a955]/30 text-center text-xs text-[#9cb7de]">

@@ -823,7 +823,7 @@ export function validateAndNormalizeThemePack(
   }
   const shortName = sanitizeText(rawMeta.shortName, 8, name.slice(0, 6) || '自定义');
   const description = sanitizeText(rawMeta.description, 120, '社区创作的自定义麻将视觉风格');
-  const author = sanitizeText(rawMeta.author, 20, '匿名雀士');
+  const author = sanitizeText(rawMeta.author, 20, '匿名玩家');
 
   const swatch = sanitizeHex(rawMeta.swatch, '#d97706');
   const swatchSecondary = sanitizeHex(rawMeta.swatchSecondary, '#fef3c7');

@@ -1223,7 +1223,7 @@ export function recommendStrategies(
           remaining: w.remainingCount,
         })),
         totalKeyDrawRemaining: sortedWaits.reduce((s, w) => s + w.remainingCount, 0),
-        explanation: `当前已处于满足 8 番起和的有效听牌状态（最高 ${maxFan} 番），保持牌型等待荣和或自摸即可。`,
+        explanation: `当前已处于满足 8 番起和的有效听牌状态（最高 ${maxFan} 番），保持牌型等待点和或自摸即可。`,
       });
     } else {
       const useSevenPairsForFast =

@@ -226,11 +226,11 @@ export const RecommenderModal: React.FC = () => {
                 className="text-lg font-black ms-title-gold tracking-wide"
                 style={{ fontFamily: '"KaiTi", "STKaiti", serif' }}
               >
-                本地智能牌型推演
+                牌型推荐
               </h2>
               <p className="text-[11px] text-[#9cb7de] flex items-center gap-1 mt-0.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#6ee7b7]" />
-                纯本地公平算法：仅依据己方手牌与场上公开明牌分析，绝不窥视牌山
+                仅根据你的手牌与场上已公开的牌分析，不窥视牌山
               </p>
             </div>
           </div>
