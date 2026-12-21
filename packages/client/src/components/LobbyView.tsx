@@ -84,7 +84,6 @@ export const LobbyView: React.FC = () => {
       if (item && !picked.some((x) => x.id === item.id)) picked.push(item);
     };
     pushIf('classic');
-    if (tileTheme !== 'classic') pushIf(tileTheme);
     for (const id of recentTileThemes) {
       if (picked.length >= 5) break;
       pushIf(id);
@@ -92,6 +91,13 @@ export const LobbyView: React.FC = () => {
     for (const item of themeCatalog) {
       if (picked.length >= 5) break;
       pushIf(item.id);
+    }
+    if (tileTheme !== 'classic' && !picked.some((x) => x.id === tileTheme)) {
+      const activeItem = byId.get(tileTheme);
+      if (activeItem) {
+        if (picked.length >= 5) picked[picked.length - 1] = activeItem;
+        else picked.push(activeItem);
+      }
     }
     return picked;
   }, [themeCatalog, tileTheme, recentTileThemes]);

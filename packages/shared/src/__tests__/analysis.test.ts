@@ -824,4 +824,66 @@ describe('Shanten, Tenpai, Recommender & Advisor Prompt', () => {
       expect(def.tip).not.toMatch(/或花牌即满|箭刻\/花牌|平和\/花牌/);
     }
   });
+
+  it('applies stricter thresholds and self-draw penalties for seven pairs & knitted straight routes', () => {
+    // 1. Ordinary hand with 3 pairs (sevenPairs=3, standard=2) must NOT recommend 七对子
+    const threePairsHand = parseTileCodes('2m 2m 3m 4m 5p 5p 6p 7p 3s 4s 8s 8s 1z 9m');
+    const routes3Pairs = recommendStrategies({
+      concealed: threePairsHand,
+      melds: [],
+      flowerCount: 0,
+      prevalentWind: 0,
+      seatWind: 0,
+      visibleCounts: buildVisibleCounts(threePairsHand, [], []),
+    });
+    expect(routes3Pairs.some((r) => r.id === 'seven_pairs')).toBe(false);
+
+    // 2. Hand with 4 pairs AND solid 2-shanten standard shape (chows/taatsu) must NOT spam 七对子
+    const fourPairsGoodStd = parseTileCodes('2m 2m 3m 4m 5m 5m 6p 6p 7p 8p 3s 3s 4s 9s');
+    const routes4PairsGoodStd = recommendStrategies({
+      concealed: fourPairsGoodStd,
+      melds: [],
+      flowerCount: 0,
+      prevalentWind: 0,
+      seatWind: 0,
+      visibleCounts: buildVisibleCounts(fourPairsGoodStd, [], []),
+    });
+    expect(routes4PairsGoodStd.some((r) => r.id === 'seven_pairs')).toBe(false);
+
+    // 3. Hand with 5 pairs (1-shanten seven pairs) MUST still recommend 七对子
+    const fivePairsHand = parseTileCodes('1m 1m 4m 4m 6p 6p 9p 9p 2s 2s 5z 6z 7z 3s');
+    const routes5Pairs = recommendStrategies({
+      concealed: fivePairsHand,
+      melds: [],
+      flowerCount: 0,
+      prevalentWind: 0,
+      seatWind: 0,
+      visibleCounts: buildVisibleCounts(fivePairsHand, [], []),
+    });
+    expect(routes5Pairs.some((r) => r.id === 'seven_pairs')).toBe(true);
+
+    // 4. Hand with only 6/9 knitted tiles + meld + pair (missing 3 specific self-draw tiles) must NOT recommend 组合龙
+    const sixKnittedHand = parseTileCodes('1m 4m 7m 2p 5p 3s 2s 3s 4s 5z 5z 6p 7p 8m');
+    const routes6Knitted = recommendStrategies({
+      concealed: sixKnittedHand,
+      melds: [],
+      flowerCount: 0,
+      prevalentWind: 0,
+      seatWind: 0,
+      visibleCounts: buildVisibleCounts(sixKnittedHand, [], []),
+    });
+    expect(routes6Knitted.some((r) => r.id === 'knitted_straight')).toBe(false);
+
+    // 5. Hand with 8/9 knitted tiles + meld + pair (1-shanten 组合龙) MUST still recommend 组合龙
+    const eightKnittedHand = parseTileCodes('1m 4m 7m 2p 5p 8p 3s 6s 2m 3m 4m 5z 5z 9m');
+    const routes8Knitted = recommendStrategies({
+      concealed: eightKnittedHand,
+      melds: [],
+      flowerCount: 0,
+      prevalentWind: 0,
+      seatWind: 0,
+      visibleCounts: buildVisibleCounts(eightKnittedHand, [], []),
+    });
+    expect(routes8Knitted.some((r) => r.id === 'knitted_straight')).toBe(true);
+  });
 });

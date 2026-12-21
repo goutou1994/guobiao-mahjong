@@ -318,10 +318,15 @@ export function analyzeCurrentHand(input: PublicBoardInput): LiveHandAnalysis {
     addTrend('quan_qiu_ren', '已全副露 4 组，单钓别家点炮即计全求人（6番）');
   }
 
-  // 七对
-  if (melds.length === 0 && shanten.sevenPairs <= 2) {
+  // 七对 (pure self-draw, no chi/pong: require >=5 pairs [<=1 shanten], or 4 pairs when standard shape is worse)
+  if (
+    melds.length === 0 &&
+    (shanten.sevenPairs <= 1 ||
+      (shanten.sevenPairs === 2 &&
+        (shanten.sevenPairs < shanten.standard || shanten.standard >= 3)))
+  ) {
     const pairs = counts.reduce((acc, c) => acc + Math.floor(c / 2), 0);
-    addTrend('qi_dui', `已有 ${pairs} 个对子（七对 ${shanten.sevenPairs} 向听）`);
+    addTrend('qi_dui', `已有 ${pairs} 个对子（七对 ${shanten.sevenPairs} 向听，纯自摸进张）`);
   }
 
   // 碰碰和
@@ -379,14 +384,33 @@ export function analyzeCurrentHand(input: PublicBoardInput): LiveHandAnalysis {
     }
   }
 
-  // 组合龙 / 全不靠 / 十三幺
+  // 组合龙 / 全不靠 / 十三幺 (pure self-draw core tiles -> stricter threshold than callable hands)
   if (melds.length <= 1 && shanten.knittedStraight <= 2) {
-    addTrend('zu_he_long', `组合龙仅 ${shanten.knittedStraight} 向听，适合作为 12 番主力`);
+    let maxKnittedPresent = 0;
+    for (const perm of KNITTED_SUIT_PERMS) {
+      const present = getKnittedTilesForPerm(perm).filter((t) => counts[t] > 0).length;
+      if (present > maxKnittedPresent) maxKnittedPresent = present;
+    }
+    if (
+      maxKnittedPresent >= 7 &&
+      (shanten.knittedStraight <= 1 || shanten.knittedStraight <= shanten.standard)
+    ) {
+      addTrend(
+        'zu_he_long',
+        `组合龙已齐 ${maxKnittedPresent}/9 张（${shanten.knittedStraight} 向听），适合作为 12 番主力`
+      );
+    }
   }
-  if (melds.length === 0 && shanten.knittedHonors <= 3) {
+  if (
+    melds.length === 0 &&
+    (shanten.knittedHonors <= 2 || (shanten.knittedHonors === 3 && shanten.standard >= 4))
+  ) {
     addTrend('quan_bu_kao', `全不靠仅 ${shanten.knittedHonors} 向听，烂牌翻盘利器`);
   }
-  if (melds.length === 0 && shanten.thirteenOrphans <= 3) {
+  if (
+    melds.length === 0 &&
+    (shanten.thirteenOrphans <= 2 || (shanten.thirteenOrphans === 3 && shanten.standard >= 4))
+  ) {
     addTrend('shi_san_yao', `十三幺仅 ${shanten.thirteenOrphans} 向听！`);
   }
 
@@ -1748,8 +1772,10 @@ export function recommendStrategies(
     }
   }
 
-  // Route 3: 七对 (24 番)
-  if (openCount === 0 && calculateSevenPairsShanten(concealedCounts, 0) <= 3) {
+  // Route 3: 七对 (24 番) — pure self-draw (no chi/pong), so require <=1 shanten (>=5 pairs)
+  // or 2-shanten (4 pairs) only when standard hand shape is clearly slower (>=3 shanten or worse than 7-pairs)
+  const stdShanten = live.shanten.standard;
+  if (openCount === 0 && calculateSevenPairsShanten(concealedCounts, 0) <= 2) {
     const eval7 = evaluateRouteWithShantenFn(
       concealed,
       (c) => calculateSevenPairsShanten(c, 0),
@@ -1763,7 +1789,10 @@ export function recommendStrategies(
         return -50;
       }
     );
-    if (eval7.bestShanten <= 3 && eval7.totalKeyDrawRemaining > 0) {
+    const sevenPairsQualified =
+      eval7.bestShanten <= 1 ||
+      (eval7.bestShanten === 2 && (eval7.bestShanten < stdShanten || stdShanten >= 3));
+    if (sevenPairsQualified && eval7.totalKeyDrawRemaining > 0) {
       routes.push({
         id: 'seven_pairs',
         title: '七对子（24番）',
@@ -1775,7 +1804,7 @@ export function recommendStrategies(
         recommendedDiscards: eval7.recommendedDiscards,
         keyDraws: eval7.keyDraws,
         totalKeyDrawRemaining: eval7.totalKeyDrawRemaining,
-        explanation: `当前七对仅 ${eval7.bestShanten} 向听，不吃不碰专凑 7 个对子，成型即 24 番大牌。`,
+        explanation: `当前七对已达 ${eval7.bestShanten} 向听，不吃不碰纯自摸凑 7 个对子，成型即 24 番大牌。`,
       });
     }
   }
@@ -1896,16 +1925,17 @@ export function recommendStrategies(
     }
   }
 
-  // Route 6: 组合龙 (12番)
+  // Route 6: 组合龙 (12番) — 9 knitted core tiles cannot be called via chi/pong (self-draw only),
+  // so require at least 7/9 core tiles already in hand and <=2 shanten (and if 2-shanten, not slower than standard)
   if (openCount <= 1) {
     const obtainablePerms = KNITTED_SUIT_PERMS.filter((perm) =>
       isKnittedPermObtainable(perm, concealedCounts, visibleCounts)
     );
     if (
       obtainablePerms.length > 0 &&
-      obtainableKnittedStraightShanten(concealedCounts, openCount, obtainablePerms) <= 3
+      obtainableKnittedStraightShanten(concealedCounts, openCount, obtainablePerms) <= 2
     ) {
-      // Find the best obtainable knitted permutation for discard tie-breaking
+      // Find the best obtainable knitted permutation for discard tie-breaking & core completion check
       let bestPerm = obtainablePerms[0];
       let bestPermPresent = -1;
       for (const perm of obtainablePerms) {
@@ -1915,49 +1945,57 @@ export function recommendStrategies(
           bestPerm = perm;
         }
       }
-      const bestKnittedSet = new Set<TileKind>(getKnittedTilesForPerm(bestPerm));
-      const evalKnitted = evaluateRouteWithShantenFn(
-        concealed,
-        (c) => obtainableKnittedStraightShanten(c, openCount, obtainablePerms),
-        visibleCounts,
-        (k) => {
-          if (bestKnittedSet.has(k) && concealedCounts[k] === 1) return -40;
-          return (bestKnittedSet.has(k) ? 10 : 50) + generalDiscardPriority(k) * 0.3;
+      if (bestPermPresent >= 7) {
+        const bestKnittedSet = new Set<TileKind>(getKnittedTilesForPerm(bestPerm));
+        const evalKnitted = evaluateRouteWithShantenFn(
+          concealed,
+          (c) => obtainableKnittedStraightShanten(c, openCount, obtainablePerms),
+          visibleCounts,
+          (k) => {
+            if (bestKnittedSet.has(k) && concealedCounts[k] === 1) return -40;
+            return (bestKnittedSet.has(k) ? 10 : 50) + generalDiscardPriority(k) * 0.3;
+          }
+        );
+        const knittedQualified =
+          evalKnitted.bestShanten <= 1 ||
+          (evalKnitted.bestShanten === 2 && evalKnitted.bestShanten <= stdShanten);
+        if (knittedQualified && evalKnitted.totalKeyDrawRemaining > 0) {
+          const extra4th = fourthSetConfirmedFans();
+          routes.push({
+            id: 'knitted_straight',
+            title: '组合龙（12番）',
+            tag: evalKnitted.bestShanten <= 1 ? '稳达8番' : '高番路线',
+            targetFans: ['组合龙(12番)'],
+            targetFanIds: ['zu_he_long'],
+            estimatedFan: 12 + flowerCount + (isClosed ? 2 : 0) + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th),
+            shanten: evalKnitted.bestShanten,
+            recommendedDiscards: evalKnitted.recommendedDiscards,
+            keyDraws: evalKnitted.keyDraws,
+            totalKeyDrawRemaining: evalKnitted.totalKeyDrawRemaining,
+            explanation: `三色 147/258/369 组合龙已齐 ${bestPermPresent}/9 张（${evalKnitted.bestShanten} 向听，核心牌仅靠自摸），自带 12 番直接满足起和要求。`,
+          });
         }
-      );
-      if (evalKnitted.bestShanten <= 3 && evalKnitted.totalKeyDrawRemaining > 0) {
-        const extra4th = fourthSetConfirmedFans();
-        routes.push({
-          id: 'knitted_straight',
-          title: '组合龙（12番）',
-          tag: '稳达8番',
-          targetFans: ['组合龙(12番)'],
-          targetFanIds: ['zu_he_long'],
-          estimatedFan: 12 + flowerCount + (isClosed ? 2 : 0) + (canPingHe && !hasConfirmedPungOrKong ? 2 : extra4th),
-          shanten: evalKnitted.bestShanten,
-          recommendedDiscards: evalKnitted.recommendedDiscards,
-          keyDraws: evalKnitted.keyDraws,
-          totalKeyDrawRemaining: evalKnitted.totalKeyDrawRemaining,
-          explanation: `三色 147/258/369 组合龙仅 ${evalKnitted.bestShanten} 向听，自带 12 番直接满足起和要求。`,
-        });
       }
     }
   }
 
-  // Route 7: 全不靠 (12番) / 七星不靠 (24番)
+  // Route 7: 全不靠 (12番) / 七星不靠 (24番) — pure self-draw; require <=2 shanten, or 3-shanten only on wrecked hands
   if (openCount === 0) {
     const obtainableHonorsPerms = getObtainableKnittedHonorsPerms(concealedCounts, visibleCounts);
-    if (
-      obtainableHonorsPerms.length > 0 &&
-      obtainableKnittedHonorsShanten(concealedCounts, obtainableHonorsPerms) <= 3
-    ) {
+    const baseBukaSh =
+      obtainableHonorsPerms.length > 0
+        ? obtainableKnittedHonorsShanten(concealedCounts, obtainableHonorsPerms)
+        : 99;
+    if (baseBukaSh <= 2 || (baseBukaSh === 3 && stdShanten >= 4)) {
       const evalBuka = evaluateRouteWithShantenFn(
         concealed,
         (c) => obtainableKnittedHonorsShanten(c, obtainableHonorsPerms),
         visibleCounts,
         (k) => ((concealedCounts[k] ?? 0) >= 2 ? 60 : 0) + (isHonorTile(k) ? -40 : 10)
       );
-      if (evalBuka.bestShanten <= 3 && evalBuka.totalKeyDrawRemaining > 0) {
+      const bukaQualified =
+        evalBuka.bestShanten <= 2 || (evalBuka.bestShanten === 3 && stdShanten >= 4);
+      if (bukaQualified && evalBuka.totalKeyDrawRemaining > 0) {
         routes.push({
           id: 'knitted_honors',
           title: '全不靠 / 七星不靠',
@@ -1969,17 +2007,18 @@ export function recommendStrategies(
           recommendedDiscards: evalBuka.recommendedDiscards,
           keyDraws: evalBuka.keyDraws,
           totalKeyDrawRemaining: evalBuka.totalKeyDrawRemaining,
-          explanation: `散牌与单张字牌多（${evalBuka.bestShanten} 向听），留三色错位 147/258/369 与单张字牌可反败为胜。`,
+          explanation: `散牌与单张字牌多（${evalBuka.bestShanten} 向听，纯自摸进张），留三色错位 147/258/369 与单张字牌可反败为胜。`,
         });
       }
     }
   }
 
-  // Route 8: 十三幺 (88番) if genuinely close and still obtainable
+  // Route 8: 十三幺 (88番) — pure self-draw; require <=2 shanten, or 3-shanten only on wrecked hands
+  const base13Sh = openCount === 0 ? calculateThirteenOrphansShanten(concealedCounts, 0) : 99;
   if (
     openCount === 0 &&
     canObtainThirteenOrphans(concealedCounts, visibleCounts) &&
-    calculateThirteenOrphansShanten(concealedCounts, 0) <= 3
+    (base13Sh <= 2 || (base13Sh === 3 && stdShanten >= 4))
   ) {
     const orphanSet = new Set<TileKind>(THIRTEEN_ORPHANS_KINDS);
     const eval13 = evaluateRouteWithShantenFn(
@@ -1988,7 +2027,9 @@ export function recommendStrategies(
       visibleCounts,
       (k) => (!orphanSet.has(k) ? 100 : (concealedCounts[k] ?? 0) >= 3 ? 60 : -40)
     );
-    if (eval13.bestShanten <= 3 && eval13.totalKeyDrawRemaining > 0) {
+    const orphansQualified =
+      eval13.bestShanten <= 2 || (eval13.bestShanten === 3 && stdShanten >= 4);
+    if (orphansQualified && eval13.totalKeyDrawRemaining > 0) {
       routes.push({
         id: 'thirteen_orphans',
         title: '十三幺（88番）',
@@ -2005,26 +2046,35 @@ export function recommendStrategies(
     }
   }
 
-  // Sort routes: prioritize direct self-hu, then achievable 8-fan & low shanten & high effective draws
+  // Sort routes: prioritize direct self-hu, then achievable 8-fan & low shanten & high effective draws.
+  // Self-draw-only routes (cannot chi/pong core tiles) carry a real-game speed penalty when shanten > 0.
+  const SELF_DRAW_ONLY_ROUTE_IDS = new Set([
+    'seven_pairs',
+    'knitted_straight',
+    'knitted_honors',
+    'thirteen_orphans',
+  ]);
   const qualifiesEightFanBonus = (r: StrategyRecommendation): boolean => {
     if (r.estimatedFan < 8) return false;
     if (r.id === 'fastest' && r.tag !== '稳达8番' && r.title.includes('绝张')) return false;
     return r.shanten < 0 || r.totalKeyDrawRemaining > 0;
   };
+  const scoreRoute = (r: StrategyRecommendation): number => {
+    const selfDrawOnly = SELF_DRAW_ONLY_ROUTE_IDS.has(r.id);
+    const drawFactor = selfDrawOnly && r.shanten > 0 ? 0.65 : 1;
+    const selfDrawPenalty = selfDrawOnly && r.shanten > 0 ? r.shanten * 7 : 0;
+    return (
+      (qualifiesEightFanBonus(r) ? 30 : 0) -
+      r.shanten * 14 -
+      selfDrawPenalty +
+      Math.min(20, r.totalKeyDrawRemaining * drawFactor) +
+      Math.min(18, r.estimatedFan * 0.5)
+    );
+  };
   routes.sort((a, b) => {
     if (a.shanten < 0 && b.shanten >= 0) return -1;
     if (b.shanten < 0 && a.shanten >= 0) return 1;
-    const scoreA =
-      (qualifiesEightFanBonus(a) ? 30 : 0) -
-      a.shanten * 14 +
-      Math.min(20, a.totalKeyDrawRemaining) +
-      Math.min(18, a.estimatedFan * 0.5);
-    const scoreB =
-      (qualifiesEightFanBonus(b) ? 30 : 0) -
-      b.shanten * 14 +
-      Math.min(20, b.totalKeyDrawRemaining) +
-      Math.min(18, b.estimatedFan * 0.5);
-    return scoreB - scoreA;
+    return scoreRoute(b) - scoreRoute(a);
   });
 
   // Always keep Top 3~5 diverse routes

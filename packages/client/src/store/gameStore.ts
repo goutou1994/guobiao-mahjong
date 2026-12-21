@@ -832,8 +832,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     localStorage.setItem(STORAGE_TILE_THEME_KEY, tileTheme);
     let nextRecent = get().recentTileThemes;
     if (tileTheme !== 'classic') {
-      nextRecent = [tileTheme, ...nextRecent.filter((id) => id !== tileTheme)].slice(0, 6);
-      saveRecentTileThemes(nextRecent);
+      const catalogIds = new Set(tileThemeManager.getCatalog().map((t) => t.id));
+      const visibleRecent = nextRecent
+        .filter((id) => id !== 'classic' && (catalogIds.size === 0 || catalogIds.has(id)))
+        .slice(0, 4);
+      // Only update recent order when selecting a theme outside the currently visible 4 quick slots,
+      // so clicking among the quick-bar options never shuffles button positions under the cursor.
+      if (!visibleRecent.includes(tileTheme)) {
+        nextRecent = [tileTheme, ...nextRecent.filter((id) => id !== tileTheme)].slice(0, 6);
+        saveRecentTileThemes(nextRecent);
+      }
       void tileThemeManager.ensureThemeLoaded(tileTheme);
     }
     set({ tileTheme, recentTileThemes: nextRecent });
