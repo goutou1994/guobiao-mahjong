@@ -224,7 +224,11 @@ export class MahjongGameEngine {
     }
 
     if (this.phase !== 'lobby') {
-      return { ok: false, error: '当前牌局已开始，无法新加入座位。' };
+      // A newcomer opening the room link after the final settlement was abandoned
+      // should be able to revive the room into lobby and take a seat.
+      if (!this.resetAbandonedMatchEndToLobby()) {
+        return { ok: false, error: '当前牌局已开始，无法新加入座位。' };
+      }
     }
 
     let emptySeat = this.players.findIndex((p) => p === null);
@@ -607,6 +611,23 @@ export class MahjongGameEngine {
 
   public returnToLobby(requesterToken: string): { ok: boolean; error?: string } {
     if (!this.isHostToken(requesterToken)) return { ok: false, error: '只有房主可以返回大厅。' };
+    this.resetRoomToLobby();
+    return { ok: true };
+  }
+
+  /**
+   * Final settlement with no connected human left (e.g. solo host + 3 bots finished
+   * the match and then left). Allow the room to fall back to lobby so newcomers can
+   * take over instead of being stuck on the settlement screen forever.
+   */
+  public resetAbandonedMatchEndToLobby(): boolean {
+    if (this.phase !== 'match_end') return false;
+    if (this.players.some((p) => p && !p.isBot && p.connected)) return false;
+    this.resetRoomToLobby();
+    return true;
+  }
+
+  private resetRoomToLobby(): void {
     this.phase = 'lobby';
     this.roundNumber = 0;
     this.dealerSeat = 0;
@@ -642,7 +663,6 @@ export class MahjongGameEngine {
       const nextHost = this.players.find((p) => p && !p.isBot && p.connected);
       if (nextHost) nextHost.isHost = true;
     }
-    return { ok: true };
   }
 
   private startRound(customWall?: TileInstance[]): void {

@@ -520,6 +520,57 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(fullLobby.players[0]?.isHost).toBe(true);
   });
 
+  it('falls back to lobby when final settlement is abandoned (solo host + 3 bots) so newcomers are never stuck', () => {
+    const makeMatchEnd = () => {
+      const engine = new MahjongGameEngine({ enableFlowers: false, matchLength: 'single' });
+      expect(engine.joinHuman('soloHost', '独行房主').ok).toBe(true);
+      expect(engine.addBot('soloHost').ok).toBe(true);
+      expect(engine.addBot('soloHost').ok).toBe(true);
+      expect(engine.addBot('soloHost').ok).toBe(true);
+
+      const h0 = parseTileCodes('1m 3m 5m 7m 9m 2p 4p 6p 8p 1s 3s 5s 7s');
+      const h1 = parseTileCodes('2m 4m 6m 8m 1p 3p 5p 7p 9p 2s 4s 6s 8s');
+      const h2 = parseTileCodes('1m 3m 5m 7m 9m 2p 4p 6p 8p 1s 3s 5s 7s');
+      const h3 = parseTileCodes('2m 4m 6m 8m 1p 3p 5p 7p 9p 2s 4s 6s 8s');
+      const wall = makeWallFromHands(
+        [h0, h1, h2, h3],
+        codeToTileKind('1z'),
+        [codeToTileKind('2z')]
+      );
+
+      expect(engine.startMatch('soloHost', wall).ok).toBe(true);
+      expect(engine.executeTimeout()).toBe(true);
+      expect(engine.executeBotForSeat(1)).toBe(true);
+      expect(engine.phase).toBe('match_end');
+      return engine;
+    };
+
+    // Still occupied by an online host -> final settlement must stay intact
+    const active = makeMatchEnd();
+    expect(active.resetAbandonedMatchEndToLobby()).toBe(false);
+    expect(active.joinHuman('intruder', '路人').ok).toBe(false);
+
+    // Host leaves: timer-side reset returns to lobby, keeps bots, evicts offline host
+    const engine = makeMatchEnd();
+    expect(engine.disconnectHuman('soloHost')).toBe(0);
+    expect(engine.resetAbandonedMatchEndToLobby()).toBe(true);
+    expect(engine.phase).toBe('lobby');
+    expect(engine.roundSettlement).toBeNull();
+    expect(engine.players[0]).toBeNull();
+    expect(engine.players.slice(1).every((p) => p?.isBot)).toBe(true);
+    const joined = engine.joinHuman('newHuman', '新玩家');
+    expect(joined.ok).toBe(true);
+    expect(engine.players[joined.seat!]?.isHost).toBe(true);
+
+    // Newcomer joining directly while the abandoned settlement is still on screen
+    const abandoned = makeMatchEnd();
+    expect(abandoned.disconnectHuman('soloHost')).toBe(0);
+    const revived = abandoned.joinHuman('newHuman2', '新玩家乙');
+    expect(revived.ok).toBe(true);
+    expect(abandoned.phase).toBe('lobby');
+    expect(abandoned.players[revived.seat!]?.isHost).toBe(true);
+  });
+
   it('preserves full atomic recentEvents batch (an_kong + flower + draw) with strict view culling', () => {
     const engine = setup4PlayerEngine({ enableFlowers: true });
     const h0 = parseTileCodes('5z 5z 5z 5z 2m 3m 4m 5p 6p 7p 3s 4s 5s');

@@ -50,6 +50,9 @@ export const SettlementModal: React.FC = () => {
   const setShowGmModal = useGameStore((s) => s.setShowGmModal);
   const nextRound = useGameStore((s) => s.nextRound);
   const returnLobby = useGameStore((s) => s.returnLobby);
+  const joinRoom = useGameStore((s) => s.joinRoom);
+  const takeOverBot = useGameStore((s) => s.takeOverBot);
+  const playerName = useGameStore((s) => s.playerName);
 
   const [revealedFans, setRevealedFans] = useState(0);
   const [displayedTotalFan, setDisplayedTotalFan] = useState(0);
@@ -107,6 +110,11 @@ export const SettlementModal: React.FC = () => {
   const mySeat = gameState?.mySeat ?? null;
   const isHost = mySeat !== null && Boolean(gameState?.players[mySeat]?.isHost);
   const isMatchEnd = !isGmPreview && gameState?.phase === 'match_end';
+  const connectedHumanCount = activePlayers.filter(
+    (p) => p && !p.isBot && p.connected
+  ).length;
+  const firstBotSeat = activePlayers.find((p) => p?.isBot)?.seat ?? null;
+  const hostOffline = activePlayers.some((p) => p && !p.isBot && p.isHost && !p.connected);
 
   const rankedPlayers = activePlayers
     .filter((p): p is NonNullable<typeof p> => Boolean(p))
@@ -502,9 +510,35 @@ export const SettlementModal: React.FC = () => {
               )}
             </>
           ) : (
-            <span className="text-xs text-[#9cb7de]">
-              {isMatchEnd ? '等待房主返回大厅...' : '等待房主开启下一盘...'}
-            </span>
+            <>
+              {mySeat === null && connectedHumanCount === 0 && (
+                <button
+                  onClick={() => joinRoom(playerName || '麻友')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl ms-btn-gold font-black text-xs"
+                >
+                  <Home className="w-4 h-4" />
+                  <span>进入准备大厅</span>
+                </button>
+              )}
+              {mySeat === null && connectedHumanCount > 0 && firstBotSeat !== null && (
+                <button
+                  onClick={() => takeOverBot(firstBotSeat, playerName || '麻友')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl ms-btn-navy text-xs font-bold"
+                >
+                  <Bot className="w-4 h-4 text-[#9ec5ff]" />
+                  <span>顶替 AI 入座</span>
+                </button>
+              )}
+              <span className="text-xs text-[#9cb7de]">
+                {mySeat === null && connectedHumanCount === 0
+                  ? '房主已离线，可进入准备大厅重新开局'
+                  : mySeat !== null && hostOffline
+                    ? '房主已离线，稍后将自动移交房主...'
+                    : isMatchEnd
+                      ? '等待房主返回大厅...'
+                      : '等待房主开启下一盘...'}
+              </span>
+            </>
           )}
         </div>
       </div>
