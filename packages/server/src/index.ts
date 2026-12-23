@@ -486,9 +486,9 @@ function scheduleOfflineTimer(token: string): void {
     if (engine.transferHostIfOffline()) {
       changed = true;
     }
-    // Final settlement abandoned with no connected human left (e.g. solo host + 3 bots
-    // finished the match then left): fall back to lobby so the room never deadlocks.
-    if (engine.resetAbandonedMatchEndToLobby()) {
+    // Settlement abandoned with no connected human left (e.g. solo host + 3 bots
+    // left between rounds or at match end): fall back to lobby so the room never deadlocks.
+    if (engine.resetAbandonedSettlementToLobby()) {
       clearAllOfflineTimers();
       broadcastState();
       return;

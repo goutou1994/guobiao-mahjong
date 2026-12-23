@@ -520,9 +520,9 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(fullLobby.players[0]?.isHost).toBe(true);
   });
 
-  it('falls back to lobby when final settlement is abandoned (solo host + 3 bots) so newcomers are never stuck', () => {
-    const makeMatchEnd = () => {
-      const engine = new MahjongGameEngine({ enableFlowers: false, matchLength: 'single' });
+  it('falls back to lobby when a settlement is abandoned (solo host + 3 bots) so newcomers are never stuck', () => {
+    const makeSoloMatchWithBots = (matchLength: 'single' | 'round') => {
+      const engine = new MahjongGameEngine({ enableFlowers: false, matchLength });
       expect(engine.joinHuman('soloHost', '独行房主').ok).toBe(true);
       expect(engine.addBot('soloHost').ok).toBe(true);
       expect(engine.addBot('soloHost').ok).toBe(true);
@@ -541,19 +541,19 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
       expect(engine.startMatch('soloHost', wall).ok).toBe(true);
       expect(engine.executeTimeout()).toBe(true);
       expect(engine.executeBotForSeat(1)).toBe(true);
-      expect(engine.phase).toBe('match_end');
       return engine;
     };
 
-    // Still occupied by an online host -> final settlement must stay intact
-    const active = makeMatchEnd();
-    expect(active.resetAbandonedMatchEndToLobby()).toBe(false);
+    // Still occupied by an online host -> settlement must stay intact
+    const active = makeSoloMatchWithBots('single');
+    expect(active.phase).toBe('match_end');
+    expect(active.resetAbandonedSettlementToLobby()).toBe(false);
     expect(active.joinHuman('intruder', '路人').ok).toBe(false);
 
-    // Host leaves: timer-side reset returns to lobby, keeps bots, evicts offline host
-    const engine = makeMatchEnd();
+    // Host leaves at match_end: reset returns to lobby, keeps bots, evicts offline host
+    const engine = makeSoloMatchWithBots('single');
     expect(engine.disconnectHuman('soloHost')).toBe(0);
-    expect(engine.resetAbandonedMatchEndToLobby()).toBe(true);
+    expect(engine.resetAbandonedSettlementToLobby()).toBe(true);
     expect(engine.phase).toBe('lobby');
     expect(engine.roundSettlement).toBeNull();
     expect(engine.players[0]).toBeNull();
@@ -562,13 +562,40 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(joined.ok).toBe(true);
     expect(engine.players[joined.seat!]?.isHost).toBe(true);
 
-    // Newcomer joining directly while the abandoned settlement is still on screen
-    const abandoned = makeMatchEnd();
+    // Newcomer joining directly while abandoned match_end is still on screen revives the room
+    const abandoned = makeSoloMatchWithBots('single');
     expect(abandoned.disconnectHuman('soloHost')).toBe(0);
     const revived = abandoned.joinHuman('newHuman2', '新玩家乙');
     expect(revived.ok).toBe(true);
     expect(abandoned.phase).toBe('lobby');
     expect(abandoned.players[revived.seat!]?.isHost).toBe(true);
+
+    // Host leaves at mid-match round settlement (e.g. round 3 of 4): same recovery
+    const midReset = makeSoloMatchWithBots('round');
+    expect(midReset.phase).toBe('round_end');
+    expect(midReset.roundNumber).toBe(1);
+    expect(midReset.disconnectHuman('soloHost')).toBe(0);
+    expect(midReset.resetAbandonedSettlementToLobby()).toBe(true);
+    expect(midReset.phase).toBe('lobby');
+
+    const midJoin = makeSoloMatchWithBots('round');
+    expect(midJoin.phase).toBe('round_end');
+    expect(midJoin.disconnectHuman('soloHost')).toBe(0);
+    const revivedMid = midJoin.joinHuman('midNewcomer', '中途新玩家');
+    expect(revivedMid.ok).toBe(true);
+    expect(midJoin.phase).toBe('lobby');
+    expect(midJoin.players[revivedMid.seat!]?.isHost).toBe(true);
+
+    // Active play (not settlement) is never reset by a random newcomer
+    const live = new MahjongGameEngine({ enableFlowers: false });
+    expect(live.joinHuman('soloHost', '独行房主').ok).toBe(true);
+    expect(live.addBot('soloHost').ok).toBe(true);
+    expect(live.addBot('soloHost').ok).toBe(true);
+    expect(live.addBot('soloHost').ok).toBe(true);
+    expect(live.startMatch('soloHost').ok).toBe(true);
+    expect(live.disconnectHuman('soloHost')).toBe(0);
+    expect(live.joinHuman('latecomer', '迟到者').ok).toBe(false);
+    expect(live.phase).toBe('playing_turn');
   });
 
   it('preserves full atomic recentEvents batch (an_kong + flower + draw) with strict view culling', () => {

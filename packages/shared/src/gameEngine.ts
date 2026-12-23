@@ -224,9 +224,9 @@ export class MahjongGameEngine {
     }
 
     if (this.phase !== 'lobby') {
-      // A newcomer opening the room link after the final settlement was abandoned
+      // A newcomer opening the room link after an abandoned settlement
       // should be able to revive the room into lobby and take a seat.
-      if (!this.resetAbandonedMatchEndToLobby()) {
+      if (!this.resetAbandonedSettlementToLobby()) {
         return { ok: false, error: '当前牌局已开始，无法新加入座位。' };
       }
     }
@@ -616,12 +616,12 @@ export class MahjongGameEngine {
   }
 
   /**
-   * Final settlement with no connected human left (e.g. solo host + 3 bots finished
-   * the match and then left). Allow the room to fall back to lobby so newcomers can
-   * take over instead of being stuck on the settlement screen forever.
+   * Settlement (between rounds or final match_end) with no connected human left
+   * (e.g. solo host + 3 bots left the settlement screen). Allow the room to fall
+   * back to lobby so newcomers can take over instead of being stuck.
    */
-  public resetAbandonedMatchEndToLobby(): boolean {
-    if (this.phase !== 'match_end') return false;
+  public resetAbandonedSettlementToLobby(): boolean {
+    if (this.phase !== 'round_end' && this.phase !== 'match_end') return false;
     if (this.players.some((p) => p && !p.isBot && p.connected)) return false;
     this.resetRoomToLobby();
     return true;
