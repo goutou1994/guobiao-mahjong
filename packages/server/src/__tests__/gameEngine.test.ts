@@ -290,6 +290,15 @@ describe('Authoritative MahjongGameEngine State Machine', () => {
     expect(engine.updateAvatar('guestB', null).ok).toBe(true);
     expect(engine.getStateViewForSeat(0).players[1]?.avatar).toBeNull();
 
+    // Renaming updates the seat and is visible to all players; empty names are rejected
+    expect(engine.updateName('guestB', '  改名乙  ').ok).toBe(true);
+    expect(engine.players[1]?.name).toBe('改名乙');
+    expect(engine.getStateViewForSeat(0).players[1]?.name).toBe('改名乙');
+    expect(engine.updateName('guestB', '   ').ok).toBe(false);
+    expect(engine.updateName('unknown', '路人').ok).toBe(false);
+    expect(engine.updateName('guestB', '测试超长昵称一二三四五六七八九十').ok).toBe(true);
+    expect(engine.players[1]?.name).toBe('测试超长昵称一二三四五六七八');
+
     // Per-seat tile style sync: changing seat 0 to Kirby does NOT overwrite guestB or bots, and is visible to everyone!
     expect(engine.addBot('hostA').ok).toBe(true);
     expect(engine.updateTileStyle('hostA', 'kirby', '#ec4899').ok).toBe(true);

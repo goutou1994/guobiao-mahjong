@@ -770,6 +770,14 @@ io.on('connection', (socket) => {
     else broadcastState();
   });
 
+  socket.on('room:update_name', (payload: { name: string }) => {
+    const token = socketToToken.get(socket.id);
+    if (!token) return;
+    const res = engine.updateName(token, payload?.name ?? '');
+    if (!res.ok) socket.emit('room:error', res.error ?? '昵称更新失败。');
+    else broadcastState();
+  });
+
   socket.on(
     'room:update_tile_style',
     (payload: { tileTheme?: TileThemeId; customBackColor?: string }) => {

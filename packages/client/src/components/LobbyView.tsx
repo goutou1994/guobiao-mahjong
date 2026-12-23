@@ -41,6 +41,7 @@ export const LobbyView: React.FC = () => {
   const startOfflineGame = useGameStore((s) => s.startOfflineGame);
   const exitOfflineMode = useGameStore((s) => s.exitOfflineMode);
   const updateOfflineName = useGameStore((s) => s.updateOfflineName);
+  const updatePlayerName = useGameStore((s) => s.updatePlayerName);
   const playerName = useGameStore((s) => s.playerName);
   const playerAvatar = useGameStore((s) => s.playerAvatar);
   const setPlayerAvatar = useGameStore((s) => s.setPlayerAvatar);
@@ -107,6 +108,8 @@ export const LobbyView: React.FC = () => {
   useEffect(() => {
     if (offlineMode && currentMeName) {
       setOfflineNameInput(currentMeName);
+    } else if (!offlineMode && currentMeName) {
+      setNameInput(currentMeName);
     }
   }, [offlineMode, currentMeName]);
 
@@ -393,10 +396,34 @@ export const LobbyView: React.FC = () => {
                         </button>
                       </div>
                     ) : (
-                      <div className="font-bold text-[#fff5dc]">已入座：{me?.name}</div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <input
+                          type="text"
+                          value={nameInput}
+                          onChange={(e) => setNameInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && nameInput.trim()) {
+                              if (updatePlayerName(nameInput)) showToast('昵称已更新！');
+                            }
+                          }}
+                          maxLength={14}
+                          placeholder="输入昵称"
+                          className="w-32 sm:w-40 px-2.5 py-1 rounded-lg bg-[#071126] border border-[#d4a955]/45 text-[#fff5dc] text-xs font-bold placeholder:text-[#6e8ab5] focus:outline-none focus:border-[#f5d58c]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!nameInput.trim()) return;
+                            if (updatePlayerName(nameInput)) showToast('昵称已更新！');
+                          }}
+                          className="px-2.5 py-1 rounded-lg ms-btn-navy text-[11px] font-bold text-[#fae2a3]"
+                        >
+                          改名
+                        </button>
+                      </div>
                     )}
                     <div className="text-[#9cb7de] mt-0.5">
-                      点击左侧头像可随时上传自定义头像，牌局内四家实时可见
+                      昵称与头像可随时修改，牌局内四家实时可见
                     </div>
                   </div>
                 </div>

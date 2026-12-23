@@ -198,6 +198,7 @@ interface GameStoreState {
   exitOfflineMode: () => void;
   updateOfflineName: (name: string) => void;
   setPlayerName: (name: string) => void;
+  updatePlayerName: (name: string) => boolean;
   setPlayerAvatar: (avatar: string | null) => void;
   joinRoom: (name?: string) => void;
   takeOverBot: (seat?: number, name?: string) => void;
@@ -685,6 +686,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setPlayerName: (name) => {
     localStorage.setItem(STORAGE_NAME_KEY, name);
     set({ playerName: name });
+  },
+
+  updatePlayerName: (nameArg) => {
+    const finalName = (typeof nameArg === 'string' ? nameArg : '').trim().slice(0, 14);
+    if (!finalName) return false;
+    const { offlineMode, socket, gameState } = get();
+    if (offlineMode) {
+      get().updateOfflineName(finalName);
+      return true;
+    }
+    localStorage.setItem(STORAGE_NAME_KEY, finalName);
+    set({ playerName: finalName });
+    if (socket && gameState?.mySeat !== null && gameState?.mySeat !== undefined) {
+      socket.emit('room:update_name', { name: finalName });
+    }
+    return true;
   },
 
   setPlayerAvatar: (avatar) => {

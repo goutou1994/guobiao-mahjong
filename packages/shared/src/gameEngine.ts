@@ -400,6 +400,15 @@ export class MahjongGameEngine {
     return { ok: true };
   }
 
+  public updateName(token: string, rawName: string): { ok: boolean; error?: string } {
+    const seat = this.findSeatByToken(token);
+    if (seat === null) return { ok: false, error: '未找到你的座位。' };
+    const name = (typeof rawName === 'string' ? rawName : '').trim().slice(0, 14);
+    if (!name) return { ok: false, error: '昵称不能为空。' };
+    this.players[seat]!.name = name;
+    return { ok: true };
+  }
+
   public disconnectHuman(token: string): number | null {
     const seat = this.findSeatByToken(token);
     if (seat === null) return null;
